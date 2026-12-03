@@ -1,0 +1,44 @@
+# Touchmine
+
+A native macOS Swift (AppKit) menu bar utility that displays real-time, time-synced song lyrics, full-height album cover art, and a live Bass → Mid → Treble audio spectrum wave directly inside the MacBook Pro Touch Bar Control Strip — **strictly locked to YouTube Music (`music.youtube.com`) in Safari**.
+
+## Features
+
+- **Locked to YouTube Music in Safari**: Reads track title, artist, album artwork, duration, playback state, and exact `<video>` timestamp directly from your `music.youtube.com` tab in Safari. Other audio playing in other apps or browser tabs never steals focus.
+- **Borderless OLED Touch Bar UI**:
+  - **Left**: Full-height `60×60px` (`30×30pt` @2x) square album cover art. Tap the cover in the Control Strip to expand to the full-width Touch Bar.
+  - **Center**: Large, crisp white left-aligned lyrics with smooth fade transitions and no background box. Tap the lyric text to invisibly toggle **Play / Pause**.
+  - **Right**: Double-width, bottom-up **Bass → Mid → Treble** live audio spectrum wave driven by a private CoreAudio Process Tap + `vDSP` FFT at 60fps, dynamically tinted to the album cover's accent color.
+- **Invisible Manual Lyric Sync (`±0.1s`)**:
+  - Tap the **left half** of the beat wave to delay lyrics by **`−0.1s`**.
+  - Tap the **right half** of the beat wave to advance lyrics by **`+0.1s`**.
+  - A non-activating floating HUD briefly appears on your main display showing the `+` / `−` adjustment and total offset, and per-track offsets are saved automatically.
+- **Smooth Local Interpolation & LRCLIB**: Maintains a 100ms `Timer` for smooth line transitions, cleans YouTube-specific tags (`- Topic`, `(Official Audio)`, `[Lyrics]`), and fetches synced lyrics from `https://lrclib.net` with in-memory caching.
+
+## Requirements
+
+- Apple Silicon Mac (`arm64`) with Touch Bar running **macOS 15.0+**
+- Safari with **YouTube Music** (`music.youtube.com`)
+
+## One-Time Setup
+
+1. Open **Safari → Settings → Advanced** and check **Show features for web developers**.
+2. In the Safari menu bar, enable **Develop → Allow JavaScript from Apple Events**.
+3. On first launch, allow:
+   - **Automation** permission for TouchLyrics to communicate with **Safari**.
+   - **System Audio Recording Only** permission so the Bass / Mid / Treble wave reacts to live audio.
+
+## Build, Test & Package
+
+```bash
+chmod +x build.sh
+
+# Run unit tests (46 assertions)
+./build.sh --test
+
+# Build build/TouchLyrics.app (arm64, macOS 15+)
+./build.sh
+
+# Build and launch immediately
+./build.sh --run
+```
