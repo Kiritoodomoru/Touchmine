@@ -1,6 +1,6 @@
 # Touchmine
 
-A native macOS Swift (AppKit) menu bar utility that displays real-time, time-synced song lyrics, full-height album cover art, and a live Bass → Mid → Treble audio spectrum wave directly inside the MacBook Pro Touch Bar Control Strip — **strictly locked to YouTube Music (`music.youtube.com`) in Safari**.
+A native macOS Swift (AppKit) menu bar utility that displays real-time, time-synced song lyrics, full-height album cover art, and a live Bass → Mid → Treble audio spectrum wave directly inside the MacBook Pro Touch Bar Control Strip — supporting **YouTube Music in Safari [Locked]** (default), **Spotify [Locked]**, and **Auto (Active Player)**.
 
 ## Features
 
@@ -24,14 +24,14 @@ A native macOS Swift (AppKit) menu bar utility that displays real-time, time-syn
 ## Requirements
 
 - Apple Silicon Mac (`arm64`) with Touch Bar running **macOS 15.0+**
-- Safari with **YouTube Music** (`music.youtube.com`)
+- **YouTube Music** (`music.youtube.com`) in Safari, **Spotify** desktop app, or **Apple Music**
 
 ## One-Time Setup
 
 1. Open **Safari → Settings → Advanced** and check **Show features for web developers**.
 2. In the Safari menu bar, enable **Develop → Allow JavaScript from Apple Events**.
 3. On first launch, allow:
-   - **Automation** permission for TouchLyrics to communicate with **Safari**.
+   - **Automation** permission for TouchLyrics to communicate with **Safari** / **Spotify** / **Music**.
    - **System Audio Recording Only** permission so the Bass / Mid / Treble wave reacts to live audio.
 
 ## Build, Test & Package
