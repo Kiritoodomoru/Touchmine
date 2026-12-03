@@ -58,6 +58,7 @@ if [ "$RUN_TESTS" = true ]; then
         -Onone -g \
         -framework AppKit \
         -framework Foundation \
+        -framework QuartzCore \
         -framework CoreAudio \
         -framework Accelerate \
         "${ROOT_DIR}/Sources/TouchLyrics/Models/NowPlayingTrack.swift" \
@@ -66,6 +67,7 @@ if [ "$RUN_TESTS" = true ]; then
         "${ROOT_DIR}/Sources/TouchLyrics/Services/LRCLIBService.swift" \
         "${ROOT_DIR}/Sources/TouchLyrics/Services/AudioSpectrumAnalyzer.swift" \
         "${ROOT_DIR}/Sources/TouchLyrics/Services/NowPlayingMonitor.swift" \
+        "${ROOT_DIR}/Sources/TouchLyrics/UI/BeatWaveView.swift" \
         "${ROOT_DIR}/Tests/TouchLyricsTests.swift" \
         -o "${TEST_BIN}"
     echo "==> Running unit tests..."

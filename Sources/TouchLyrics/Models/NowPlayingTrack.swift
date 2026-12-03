@@ -47,6 +47,23 @@ struct NowPlayingTrack: Sendable, Equatable {
         playbackRate > 0.001
     }
 
+    private static let djTitleRegex: NSRegularExpression = {
+        try! NSRegularExpression(pattern: #"(^dj|\bdj\b|remix)"#, options: [.caseInsensitive])
+    }()
+
+    /// Returns true when the track title indicates a DJ set or remix (`DJ` / `remix`).
+    var isDJOrRemixTitle: Bool {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+        return Self.djTitleRegex.firstMatch(in: trimmed, options: [], range: range) != nil
+    }
+
+    /// Automatically activates DJ Mode when no lyrics exist and the title contains "DJ" or "remix".
+    func shouldActivateDJMode(lyrics: TrackLyrics) -> Bool {
+        isDJOrRemixTitle && !lyrics.hasLyrics
+    }
+
     /// Stable normalized identifier for detecting track changes and caching lyrics.
     var cacheKey: String {
         let normTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

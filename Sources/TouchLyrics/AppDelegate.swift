@@ -26,8 +26,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         setupStatusBarMenu()
 
-        syncController.onStatusChange = { [weak self] track, lyrics, diagnostic, offset in
-            self?.updateMenuStatus(track: track, lyrics: lyrics, diagnostic: diagnostic, offset: offset)
+        syncController.onStatusChange = { [weak self] track, lyrics, diagnostic, offset, isDJMode in
+            self?.updateMenuStatus(
+                track: track,
+                lyrics: lyrics,
+                diagnostic: diagnostic,
+                offset: offset,
+                isDJMode: isDJMode
+            )
         }
 
         spectrumAnalyzer.start()
@@ -183,7 +189,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         track: NowPlayingTrack?,
         lyrics: TrackLyrics,
         diagnostic: MonitorDiagnostic,
-        offset: TimeInterval
+        offset: TimeInterval,
+        isDJMode: Bool
     ) {
         lockStatusMenuItem?.title = diagnostic.menuBarMessage
         updateSourceModeMenuState()
@@ -209,11 +216,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let badge: String
-        switch lyrics {
-        case .synced: badge = "Synced"
-        case .plain: badge = "Plain"
-        case .instrumental: badge = "Instrumental"
-        case .unavailable: badge = "No Lyrics"
+        if isDJMode {
+            badge = "DJ Mode"
+        } else {
+            switch lyrics {
+            case .synced: badge = "Synced"
+            case .plain: badge = "Plain"
+            case .instrumental: badge = "Instrumental"
+            case .unavailable: badge = "No Lyrics"
+            }
         }
 
         let statePrefix = track.isPlaying ? "▶" : "❚❚"

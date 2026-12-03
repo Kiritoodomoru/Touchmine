@@ -14,7 +14,10 @@ A native macOS Swift (AppKit) menu bar utility that displays real-time, time-syn
     - **1 tap**: Play / Pause
     - **2 taps**: Next song (Skip)
     - **3 taps**: Previous song
-  - **Right**: Double-width, bottom-up **Bass → Mid → Treble** live audio spectrum wave driven by a private CoreAudio Process Tap + `vDSP` FFT at 60fps, dynamically tinted to the album cover's accent color.
+  - **Right**: Double-width, bottom-up **Bass → Mid → Treble** live audio spectrum wave driven by a private CoreAudio Process Tap + `vDSP` FFT at 60fps, with subtle cover-matched color gradation across Bass, Mid, and Treble.
+- **Automatic DJ Mode**:
+  - Automatically activates when a track has no lyrics and its title includes `"DJ"` or `"remix"`.
+  - Expands the wave **2.5× wider** (`70` bars in Control Strip / `100` bars in full-width) and adds **cover-matched beat & bass reactive lighting** across the strip, cover halo, and wave zones.
 - **Invisible Manual Lyric Sync (`±0.1s`)**:
   - Tap the **left half** of the beat wave to delay lyrics by **`−0.1s`**.
   - Tap the **right half** of the beat wave to advance lyrics by **`+0.1s`**.
@@ -39,7 +42,7 @@ A native macOS Swift (AppKit) menu bar utility that displays real-time, time-syn
 ```bash
 chmod +x build.sh
 
-# Run unit tests (55 assertions)
+# Run unit tests (63 assertions)
 ./build.sh --test
 
 # Build build/TouchLyrics.app (arm64, macOS 15+)

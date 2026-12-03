@@ -3,9 +3,9 @@ import QuartzCore
 
 /// Borderless OLED Touch Bar lyric view with:
 /// - Left: full-height 60x60px (30x30pt @2x) square album cover art
-/// - Middle (left-aligned): large, crisp standout lyric text with invisible Play/Pause tap zone
-/// - Right: double-width bottom-up Bass → Mid → Treble spectrum wave with invisible `-0.1s` (left half)
-///   and `+0.1s` (right half) lyric timing tap zones inside the wave
+/// - Middle (left-aligned): large, crisp standout lyric text with invisible 1/2/3-tap playback gestures
+/// - Right: bottom-up Bass → Mid → Treble spectrum wave (automatically expands 2.5× in DJ Mode
+///   with cover-matched beat/bass reactive lighting and subtle Bass/Mid/Treble gradation)
 @MainActor
 final class TouchBarPillView: NSView {
     private let coverContainer: NSView
@@ -14,13 +14,21 @@ final class TouchBarPillView: NSView {
     private let textField: NSTextField
     private let beatWaveView: BeatWaveView
 
+    // DJ Mode beat/bass reactive ambient lighting behind the strip and cover
+    private let djAmbientGlowLayer = CAGradientLayer()
+    private let coverGlowLayer = CALayer()
+
     private let coverSize: CGFloat
     private let maxWidth: CGFloat
+    private let djMaxWidth: CGFloat
     private let minWidth: CGFloat
     private let fillAvailableWidth: Bool
+    private var maxWidthConstraint: NSLayoutConstraint?
 
     private var currentText: String = ""
     private var isCurrentlyPlaying: Bool = false
+    private var isDJMode: Bool = false
+    private var currentAccentColor: NSColor = NSColor(calibratedWhite: 0.95, alpha: 1.0)
     private var lyricTapCount: Int = 0
     private var lyricTapTimer: Timer?
     private let multiTapWindow: TimeInterval = 0.30
@@ -42,14 +50,17 @@ final class TouchBarPillView: NSView {
         initialText: String = "♪ TouchLyrics",
         minWidth: CGFloat = 240,
         maxWidth: CGFloat = 430,
+        djMaxWidth: CGFloat? = nil,
         fontSize: CGFloat = 16.0,
         coverSize: CGFloat = 30.0,
         waveBarCount: Int = 28,
+        djWaveBarCount: Int? = nil,
         fillAvailableWidth: Bool = false,
         spectrumAnalyzer: AudioSpectrumAnalyzer? = nil
     ) {
         self.minWidth = minWidth
         self.maxWidth = maxWidth
+        self.djMaxWidth = djMaxWidth ?? maxWidth
         self.coverSize = coverSize
         self.fillAvailableWidth = fillAvailableWidth
 
@@ -57,7 +68,11 @@ final class TouchBarPillView: NSView {
         self.coverImageLayer = CALayer()
         self.fallbackSymbolView = NSImageView()
         self.textField = NSTextField(labelWithString: initialText)
-        self.beatWaveView = BeatWaveView(barCount: waveBarCount, spectrumAnalyzer: spectrumAnalyzer)
+        self.beatWaveView = BeatWaveView(
+            barCount: waveBarCount,
+            djBarCount: djWaveBarCount ?? Int((Double(waveBarCount) * 2.5).rounded()),
+            spectrumAnalyzer: spectrumAnalyzer
+        )
         self.currentText = initialText
 
         let initialWidth = fillAvailableWidth ? maxWidth : min(max(minWidth, 280), maxWidth)
@@ -67,11 +82,13 @@ final class TouchBarPillView: NSView {
         translatesAutoresizingMaskIntoConstraints = false
         layer?.backgroundColor = NSColor.clear.cgColor
 
+        configureAmbientLighting()
         configureCoverArt()
         configureTextField(fontSize: fontSize)
         configureWaveView()
         configureConstraints()
         configureGestures()
+        wireBeatLightingCallback()
     }
 
     @available(*, unavailable)
@@ -80,13 +97,14 @@ final class TouchBarPillView: NSView {
     }
 
     override var intrinsicContentSize: NSSize {
+        let activeMaxWidth = isDJMode ? djMaxWidth : maxWidth
         if fillAvailableWidth {
-            return NSSize(width: maxWidth, height: 30)
+            return NSSize(width: activeMaxWidth, height: 30)
         }
         let waveWidth = beatWaveView.intrinsicContentSize.width
         let textWidth = ceil(textField.fittingSize.width)
         let total = coverSize + 10 + textWidth + 12 + waveWidth + 2
-        let clamped = min(max(total, minWidth), maxWidth)
+        let clamped = min(max(total, minWidth), activeMaxWidth)
         return NSSize(width: clamped, height: 30)
     }
 
@@ -95,11 +113,35 @@ final class TouchBarPillView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         coverImageLayer.frame = coverContainer.bounds
+        djAmbientGlowLayer.frame = bounds
+        coverGlowLayer.frame = coverContainer.frame.insetBy(dx: -2, dy: 0)
         CATransaction.commit()
     }
 
     func setSpectrumAnalyzer(_ analyzer: AudioSpectrumAnalyzer?) {
         beatWaveView.setSpectrumAnalyzer(analyzer)
+    }
+
+    /// Toggles automatic DJ Mode (2.5× wider wave + cover-matched beat/bass reactive lighting).
+    func setDJMode(_ enabled: Bool) {
+        guard isDJMode != enabled else { return }
+        isDJMode = enabled
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        djAmbientGlowLayer.isHidden = !enabled
+        coverGlowLayer.isHidden = !enabled
+        if !enabled {
+            djAmbientGlowLayer.opacity = 0
+            coverGlowLayer.opacity = 0
+        }
+        CATransaction.commit()
+
+        maxWidthConstraint?.constant = enabled ? djMaxWidth : maxWidth
+        beatWaveView.setDJMode(enabled)
+
+        invalidateIntrinsicContentSize()
+        needsLayout = true
     }
 
     /// Updates the lyric line and playing state with a smooth fade transition.
@@ -132,7 +174,7 @@ final class TouchBarPillView: NSView {
         }
     }
 
-    /// Updates the song cover artwork and tints the beat wave to harmonize with the cover.
+    /// Updates the song cover artwork and tints the beat wave & DJ lighting to harmonize with the cover.
     func updateArtwork(_ image: NSImage?, accentColor: NSColor? = nil) {
         let transition = CATransition()
         transition.type = .fade
@@ -154,6 +196,8 @@ final class TouchBarPillView: NSView {
         }
 
         let resolvedAccent = accentColor ?? NSColor(calibratedWhite: 0.95, alpha: 1.0)
+        currentAccentColor = resolvedAccent
+        applyAmbientLightingColors(from: resolvedAccent)
         beatWaveView.setAccentColor(resolvedAccent)
     }
 
@@ -165,6 +209,69 @@ final class TouchBarPillView: NSView {
     }
 
     // MARK: - Private Setup
+
+    private func configureAmbientLighting() {
+        guard let rootLayer = self.layer else { return }
+
+        let zeroActions: [String: CAAction] = [
+            "bounds": NSNull(),
+            "position": NSNull(),
+            "frame": NSNull(),
+            "opacity": NSNull(),
+            "colors": NSNull(),
+            "backgroundColor": NSNull(),
+        ]
+
+        djAmbientGlowLayer.startPoint = CGPoint(x: 0.5, y: 0.0)
+        djAmbientGlowLayer.endPoint = CGPoint(x: 0.5, y: 1.0)
+        djAmbientGlowLayer.cornerRadius = 5.0
+        djAmbientGlowLayer.opacity = 0
+        djAmbientGlowLayer.isHidden = true
+        djAmbientGlowLayer.actions = zeroActions
+        rootLayer.insertSublayer(djAmbientGlowLayer, at: 0)
+
+        coverGlowLayer.cornerRadius = 6.0
+        coverGlowLayer.opacity = 0
+        coverGlowLayer.isHidden = true
+        coverGlowLayer.shadowOffset = .zero
+        coverGlowLayer.shadowRadius = 8.0
+        coverGlowLayer.shadowOpacity = 1.0
+        coverGlowLayer.actions = zeroActions
+        rootLayer.insertSublayer(coverGlowLayer, above: djAmbientGlowLayer)
+
+        applyAmbientLightingColors(from: currentAccentColor)
+    }
+
+    private func applyAmbientLightingColors(from accent: NSColor) {
+        let palette = BeatWaveView.spectrumPalette(from: accent)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        djAmbientGlowLayer.colors = [
+            palette.bass.withAlphaComponent(0.32).cgColor,
+            palette.mid.withAlphaComponent(0.14).cgColor,
+            NSColor.clear.cgColor,
+        ]
+        djAmbientGlowLayer.locations = [0.0, 0.55, 1.0]
+        coverGlowLayer.backgroundColor = palette.bass.withAlphaComponent(0.38).cgColor
+        coverGlowLayer.shadowColor = palette.mid.withAlphaComponent(0.90).cgColor
+        CATransaction.commit()
+    }
+
+    private func wireBeatLightingCallback() {
+        beatWaveView.onBeatEnergyUpdate = { [weak self] bass, _, _, kick in
+            guard let self, self.isDJMode else { return }
+            let energy = min(1.0, max(0.0, (bass * 0.65) + (kick * 0.55)))
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            self.djAmbientGlowLayer.opacity = self.isCurrentlyPlaying
+                ? Float(min(0.90, 0.14 + energy * 0.72))
+                : 0
+            self.coverGlowLayer.opacity = self.isCurrentlyPlaying
+                ? Float(min(0.95, 0.22 + energy * 0.73))
+                : 0
+            CATransaction.commit()
+        }
+    }
 
     private func configureCoverArt() {
         coverContainer.wantsLayer = true
@@ -226,15 +333,16 @@ final class TouchBarPillView: NSView {
     }
 
     private func configureConstraints() {
-        let maxWidthConstraint = widthAnchor.constraint(lessThanOrEqualToConstant: maxWidth)
-        maxWidthConstraint.priority = .required
+        let maxConstraint = widthAnchor.constraint(lessThanOrEqualToConstant: maxWidth)
+        maxConstraint.priority = .required
+        self.maxWidthConstraint = maxConstraint
 
         let minWidthConstraint = widthAnchor.constraint(greaterThanOrEqualToConstant: minWidth)
         minWidthConstraint.priority = .defaultHigh
 
         var constraints: [NSLayoutConstraint] = [
             heightAnchor.constraint(equalToConstant: 30),
-            maxWidthConstraint,
+            maxConstraint,
             minWidthConstraint,
 
             coverContainer.leadingAnchor.constraint(equalTo: leadingAnchor),

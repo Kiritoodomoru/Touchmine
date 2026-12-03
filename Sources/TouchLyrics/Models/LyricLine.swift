@@ -13,6 +13,18 @@ enum TrackLyrics: Sendable, Equatable {
     case instrumental
     case unavailable
 
+    /// Returns true when synced or plain lyrics are available for display.
+    var hasLyrics: Bool {
+        switch self {
+        case .synced(let lines):
+            return !lines.isEmpty
+        case .plain(let lines):
+            return !lines.isEmpty
+        case .instrumental, .unavailable:
+            return false
+        }
+    }
+
     /// Returns the lyric string to render for the given track and interpolated playback time.
     func displayLine(at position: TimeInterval, track: NowPlayingTrack) -> String {
         switch self {

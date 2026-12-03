@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 private var passedCount = 0
@@ -278,6 +279,49 @@ func testSpotifyAppleScriptParserAndDefaultMode() {
     expect(track.isPlaying, "Spotify state should be playing")
 }
 
+func testDJModeDetectionAndSpectrumGradation() {
+    let now = Date(timeIntervalSince1970: 1_743_500_000)
+
+    func makeTrack(title: String) -> NowPlayingTrack {
+        NowPlayingTrack(
+            title: title,
+            artist: "Sample DJ",
+            album: "",
+            duration: 210,
+            elapsedTime: 10,
+            playbackRate: 1.0,
+            timestamp: now,
+            source: .safariYouTubeMusic
+        )
+    }
+
+    let djTrack = makeTrack(title: "DJ Snake - Turn Down Set")
+    expect(djTrack.shouldActivateDJMode(lyrics: .unavailable), "DJ title with no lyrics should enter DJ Mode")
+    expect(djTrack.shouldActivateDJMode(lyrics: .instrumental), "DJ title marked instrumental should enter DJ Mode")
+    expect(
+        !djTrack.shouldActivateDJMode(lyrics: .synced([LyricLine(time: 1.0, text: "Hello")])),
+        "DJ title WITH synced lyrics should stay in normal lyrics mode"
+    )
+
+    let remixTrack = makeTrack(title: "Midnight City (Club Remix)")
+    expect(remixTrack.shouldActivateDJMode(lyrics: .unavailable), "Remix title with no lyrics should enter DJ Mode")
+    expect(
+        !remixTrack.shouldActivateDJMode(lyrics: .plain(["Some lyric line"])),
+        "Remix title WITH plain lyrics should stay in normal lyrics mode"
+    )
+
+    let nonDJTrack = makeTrack(title: "Adjust Your Crown")
+    expect(!nonDJTrack.shouldActivateDJMode(lyrics: .unavailable), "Substrings like 'Adjust' must not trigger DJ Mode")
+
+    let coverAccent = NSColor(calibratedHue: 0.55, saturation: 0.80, brightness: 0.92, alpha: 1.0)
+    let palette = BeatWaveView.spectrumPalette(from: coverAccent)
+    let bassHue = palette.bass.usingColorSpace(.sRGB)?.hueComponent ?? -1
+    let midHue = palette.mid.usingColorSpace(.sRGB)?.hueComponent ?? -1
+    let trebleHue = palette.treble.usingColorSpace(.sRGB)?.hueComponent ?? -1
+    expect(abs(bassHue - midHue) > 0.02, "Bass hue should subtly shift from Mid cover hue")
+    expect(abs(trebleHue - midHue) > 0.02, "Treble hue should subtly shift from Mid cover hue")
+}
+
 @main
 struct TouchLyricsTestRunner {
     static func main() {
@@ -289,6 +333,7 @@ struct TouchLyricsTestRunner {
         testManualOffsetShifting()
         testSpectrumBassMidTrebleOrdering()
         testSpotifyAppleScriptParserAndDefaultMode()
+        testDJModeDetectionAndSpectrumGradation()
 
         print("TouchLyricsTests: \(passedCount) passed, \(failedCount) failed")
         if failedCount > 0 {

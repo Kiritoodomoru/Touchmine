@@ -54,6 +54,8 @@ final class LyricsSyncController {
 
     private var currentTrack: NowPlayingTrack?
     private var currentLyrics: TrackLyrics = .unavailable
+    private var isLyricsResolved: Bool = false
+    private(set) var isDJMode: Bool = false
     private var currentDiagnostic: MonitorDiagnostic
     private var currentArtworkURL: String?
     private var currentAccentColor: NSColor?
@@ -65,7 +67,7 @@ final class LyricsSyncController {
     private var activeFetchTask: Task<Void, Never>?
     private var activeArtworkTask: Task<Void, Never>?
 
-    var onStatusChange: ((NowPlayingTrack?, TrackLyrics, MonitorDiagnostic, TimeInterval) -> Void)?
+    var onStatusChange: ((NowPlayingTrack?, TrackLyrics, MonitorDiagnostic, TimeInterval, Bool) -> Void)?
 
     var currentSourceMode: PlaybackSourceMode {
         monitor.sourceMode
@@ -99,6 +101,8 @@ final class LyricsSyncController {
         currentDiagnostic = .ready(mode: mode, activeSource: .none)
         currentTrack = nil
         currentLyrics = .unavailable
+        isLyricsResolved = false
+        updateDJMode(false)
         currentArtworkURL = nil
         currentAccentColor = nil
         currentSyncOffset = 0.0
@@ -169,6 +173,8 @@ final class LyricsSyncController {
             let fetched = await self.lrclib.fetchLyrics(for: track, forceRefresh: true)
             guard !Task.isCancelled, self.currentTrack?.cacheKey == targetKey else { return }
             self.currentLyrics = fetched
+            self.isLyricsResolved = true
+            self.updateDJMode(track.shouldActivateDJMode(lyrics: fetched))
             self.notifyStatusChange()
             self.tickInterpolation(forceUpdate: true)
         }
@@ -211,8 +217,14 @@ final class LyricsSyncController {
         }
     }
 
+    private func updateDJMode(_ enabled: Bool) {
+        guard isDJMode != enabled else { return }
+        isDJMode = enabled
+        touchBar.setDJMode(enabled)
+    }
+
     private func notifyStatusChange() {
-        onStatusChange?(currentTrack, currentLyrics, currentDiagnostic, currentSyncOffset)
+        onStatusChange?(currentTrack, currentLyrics, currentDiagnostic, currentSyncOffset, isDJMode)
     }
 
     private func handleTrackUpdate(_ newTrack: NowPlayingTrack?) {
@@ -227,6 +239,8 @@ final class LyricsSyncController {
             currentArtworkURL = nil
             currentAccentColor = nil
             currentLyrics = .unavailable
+            isLyricsResolved = false
+            updateDJMode(false)
             currentSyncOffset = 0.0
             touchBar.updateArtwork(nil, accentColor: nil)
             notifyStatusChange()
@@ -241,11 +255,16 @@ final class LyricsSyncController {
         let trackChanged = (previousKey != track.cacheKey)
         if trackChanged {
             currentLyrics = .unavailable
+            isLyricsResolved = false
+            updateDJMode(false)
             currentSyncOffset = offsetStore.offset(for: track.cacheKey)
             notifyStatusChange()
             render(text: track.fallbackDisplayText, isPlaying: track.isPlaying, animated: true)
             fetchLyrics(for: track)
         } else {
+            if isLyricsResolved {
+                updateDJMode(track.shouldActivateDJMode(lyrics: currentLyrics))
+            }
             notifyStatusChange()
             tickInterpolation(forceUpdate: false)
         }
@@ -286,6 +305,8 @@ final class LyricsSyncController {
             let fetched = await self.lrclib.fetchLyrics(for: track, forceRefresh: false)
             guard !Task.isCancelled, self.currentTrack?.cacheKey == targetKey else { return }
             self.currentLyrics = fetched
+            self.isLyricsResolved = true
+            self.updateDJMode(track.shouldActivateDJMode(lyrics: fetched))
             self.notifyStatusChange()
             self.tickInterpolation(forceUpdate: true)
         }

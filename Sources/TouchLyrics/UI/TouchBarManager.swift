@@ -31,6 +31,7 @@ final class TouchBarManager: NSObject, NSTouchBarDelegate {
 
     private var latestText: String = "♪ TouchLyrics"
     private var latestIsPlaying: Bool = false
+    private var latestIsDJMode: Bool = false
     private var latestArtwork: NSImage?
     private var latestAccentColor: NSColor?
 
@@ -46,9 +47,11 @@ final class TouchBarManager: NSObject, NSTouchBarDelegate {
             initialText: "♪ TouchLyrics",
             minWidth: 240,
             maxWidth: 430,
+            djMaxWidth: 460,
             fontSize: 16.0,
             coverSize: 30.0,
             waveBarCount: 28,
+            djWaveBarCount: 70,
             fillAvailableWidth: false,
             spectrumAnalyzer: spectrumAnalyzer
         )
@@ -109,6 +112,13 @@ final class TouchBarManager: NSObject, NSTouchBarDelegate {
 
         controlStripView.updateArtwork(image, accentColor: accentColor)
         modalLyricsView?.updateArtwork(image, accentColor: accentColor)
+    }
+
+    /// Toggles DJ Mode (2.5× wider wave + beat/bass lighting) across Control Strip and modal views.
+    func setDJMode(_ enabled: Bool) {
+        latestIsDJMode = enabled
+        controlStripView.setDJMode(enabled)
+        modalLyricsView?.setDJMode(enabled)
     }
 
     /// Presents the expanded full-width borderless lyrics Touch Bar.
@@ -172,12 +182,15 @@ final class TouchBarManager: NSObject, NSTouchBarDelegate {
             initialText: latestText,
             minWidth: 420,
             maxWidth: 680,
+            djMaxWidth: 680,
             fontSize: 17.0,
             coverSize: 30.0,
             waveBarCount: 40,
+            djWaveBarCount: 100,
             fillAvailableWidth: true,
             spectrumAnalyzer: spectrumAnalyzer
         )
+        fullWidthView.setDJMode(latestIsDJMode)
         fullWidthView.update(text: latestText, isPlaying: latestIsPlaying, animated: false)
         fullWidthView.updateArtwork(latestArtwork, accentColor: latestAccentColor)
         fullWidthView.onCoverTap = nil
