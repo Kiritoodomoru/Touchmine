@@ -43,6 +43,8 @@ struct LyricSyncOffsetStore {
 final class LyricsSyncController {
     static let offsetStep: TimeInterval = 0.1
 
+    private static let sourceModeDefaultsKey = "com.touchlyrics.playbackSourceMode"
+
     private let monitor: NowPlayingMonitor
     private let lrclib: LRCLIBService
     private let artworkService: ArtworkService
@@ -52,7 +54,7 @@ final class LyricsSyncController {
 
     private var currentTrack: NowPlayingTrack?
     private var currentLyrics: TrackLyrics = .unavailable
-    private var currentDiagnostic: MonitorDiagnostic = .ready
+    private var currentDiagnostic: MonitorDiagnostic
     private var currentArtworkURL: String?
     private var currentAccentColor: NSColor?
     private(set) var currentSyncOffset: TimeInterval = 0.0
@@ -64,6 +66,10 @@ final class LyricsSyncController {
     private var activeArtworkTask: Task<Void, Never>?
 
     var onStatusChange: ((NowPlayingTrack?, TrackLyrics, MonitorDiagnostic, TimeInterval) -> Void)?
+
+    var currentSourceMode: PlaybackSourceMode {
+        monitor.sourceMode
+    }
 
     init(
         monitor: NowPlayingMonitor,
@@ -80,7 +86,26 @@ final class LyricsSyncController {
         self.offsetHUD = offsetHUD ?? SyncOffsetHUD()
         self.offsetStore = offsetStore
 
+        let savedRaw = UserDefaults.standard.string(forKey: Self.sourceModeDefaultsKey)
+        let initialMode = savedRaw.flatMap(PlaybackSourceMode.init(rawValue:)) ?? .safariYouTubeMusic
+        self.currentDiagnostic = .ready(mode: initialMode, activeSource: .none)
+        monitor.setSourceMode(initialMode)
+
         wireCallbacks()
+    }
+
+    func setSourceMode(_ mode: PlaybackSourceMode) {
+        UserDefaults.standard.set(mode.rawValue, forKey: Self.sourceModeDefaultsKey)
+        currentDiagnostic = .ready(mode: mode, activeSource: .none)
+        currentTrack = nil
+        currentLyrics = .unavailable
+        currentArtworkURL = nil
+        currentAccentColor = nil
+        currentSyncOffset = 0.0
+        touchBar.updateArtwork(nil, accentColor: nil)
+        monitor.setSourceMode(mode)
+        notifyStatusChange()
+        render(text: currentDiagnostic.touchBarMessage, isPlaying: false, animated: true)
     }
 
     func start() {
@@ -167,6 +192,14 @@ final class LyricsSyncController {
 
         touchBar.onPlayPause = { [weak self] in
             self?.monitor.sendCommand(.togglePlayPause)
+        }
+
+        touchBar.onNextTrack = { [weak self] in
+            self?.monitor.sendCommand(.nextTrack)
+        }
+
+        touchBar.onPreviousTrack = { [weak self] in
+            self?.monitor.sendCommand(.previousTrack)
         }
 
         touchBar.onOffsetDecrease = { [weak self] in

@@ -35,6 +35,8 @@ final class TouchBarManager: NSObject, NSTouchBarDelegate {
     private var latestAccentColor: NSColor?
 
     var onPlayPause: (() -> Void)?
+    var onNextTrack: (() -> Void)?
+    var onPreviousTrack: (() -> Void)?
     var onOffsetDecrease: (() -> Void)?
     var onOffsetIncrease: (() -> Void)?
 
@@ -60,6 +62,12 @@ final class TouchBarManager: NSObject, NSTouchBarDelegate {
         }
         self.controlStripView.onLyricTap = { [weak self] in
             self?.onPlayPause?()
+        }
+        self.controlStripView.onLyricDoubleTap = { [weak self] in
+            self?.onNextTrack?()
+        }
+        self.controlStripView.onLyricTripleTap = { [weak self] in
+            self?.onPreviousTrack?()
         }
         self.controlStripView.onOffsetDecrease = { [weak self] in
             self?.onOffsetDecrease?()
@@ -175,6 +183,12 @@ final class TouchBarManager: NSObject, NSTouchBarDelegate {
         fullWidthView.onCoverTap = nil
         fullWidthView.onLyricTap = { [weak self] in
             self?.onPlayPause?()
+        }
+        fullWidthView.onLyricDoubleTap = { [weak self] in
+            self?.onNextTrack?()
+        }
+        fullWidthView.onLyricTripleTap = { [weak self] in
+            self?.onPreviousTrack?()
         }
         fullWidthView.onOffsetDecrease = { [weak self] in
             self?.onOffsetDecrease?()

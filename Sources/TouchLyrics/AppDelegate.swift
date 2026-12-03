@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var nowPlayingMenuItem: NSMenuItem?
     private var syncOffsetStatusMenuItem: NSMenuItem?
     private var toggleLyricsMenuItem: NSMenuItem?
+    private var sourceModeMenuItems: [PlaybackSourceMode: NSMenuItem] = [:]
 
     private let spectrumAnalyzer = AudioSpectrumAnalyzer()
     private lazy var touchBarManager = TouchBarManager(spectrumAnalyzer: spectrumAnalyzer)
@@ -32,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         spectrumAnalyzer.start()
         touchBarManager.setVisible(true)
         updateToggleMenuState()
+        updateSourceModeMenuState()
 
         syncController.start()
     }
@@ -52,7 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } else {
                 button.title = "♪"
             }
-            button.toolTip = "TouchLyrics — Locked to YouTube Music (Safari)"
+            button.toolTip = "TouchLyrics — Live Touch Bar Lyrics"
         }
 
         let menu = NSMenu()
@@ -63,10 +65,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(lockHeader)
         self.lockStatusMenuItem = lockHeader
 
-        let statusHeader = NSMenuItem(title: "Waiting for YouTube Music…", action: nil, keyEquivalent: "")
+        let statusHeader = NSMenuItem(title: "Waiting for Playback…", action: nil, keyEquivalent: "")
         statusHeader.isEnabled = false
         menu.addItem(statusHeader)
         self.nowPlayingMenuItem = statusHeader
+
+        menu.addItem(.separator())
+
+        let sourceMenu = NSMenu(title: "Playback Source")
+        sourceModeMenuItems.removeAll()
+        for mode in PlaybackSourceMode.allCases {
+            let modeItem = NSMenuItem(
+                title: mode.menuTitle,
+                action: #selector(handleSelectSourceMode(_:)),
+                keyEquivalent: ""
+            )
+            modeItem.target = self
+            modeItem.representedObject = mode.rawValue
+            sourceMenu.addItem(modeItem)
+            sourceModeMenuItems[mode] = modeItem
+        }
+        let sourceRoot = NSMenuItem(title: "Playback Source", action: nil, keyEquivalent: "")
+        sourceRoot.submenu = sourceMenu
+        menu.addItem(sourceRoot)
 
         menu.addItem(.separator())
 
@@ -151,6 +172,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         toggleLyricsMenuItem?.state = touchBarManager.isVisible ? .on : .off
     }
 
+    private func updateSourceModeMenuState() {
+        let active = syncController.currentSourceMode
+        for (mode, menuItem) in sourceModeMenuItems {
+            menuItem.state = (mode == active) ? .on : .off
+        }
+    }
+
     private func updateMenuStatus(
         track: NowPlayingTrack?,
         lyrics: TrackLyrics,
@@ -158,6 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         offset: TimeInterval
     ) {
         lockStatusMenuItem?.title = diagnostic.menuBarMessage
+        updateSourceModeMenuState()
 
         let normalized = abs(offset) < 0.001 ? 0.0 : offset
         let sign = normalized > 0 ? "+" : ""
@@ -168,7 +197,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .title = "Lyric Sync Offset (\(formattedOffset))"
 
         guard let track else {
-            nowPlayingMenuItem?.title = "No Track in YouTube Music"
+            switch syncController.currentSourceMode {
+            case .safariYouTubeMusic:
+                nowPlayingMenuItem?.title = "No Track in YouTube Music"
+            case .spotify:
+                nowPlayingMenuItem?.title = "No Track in Spotify"
+            case .auto:
+                nowPlayingMenuItem?.title = "No Active Track"
+            }
             return
         }
 
@@ -187,6 +223,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // MARK: - Actions
+
+    @objc private func handleSelectSourceMode(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let mode = PlaybackSourceMode(rawValue: raw)
+        else { return }
+        syncController.setSourceMode(mode)
+        updateSourceModeMenuState()
+    }
 
     @objc private func handleToggleTouchBarLyrics() {
         touchBarManager.toggleVisibility()

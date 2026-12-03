@@ -4,10 +4,16 @@ A native macOS Swift (AppKit) menu bar utility that displays real-time, time-syn
 
 ## Features
 
-- **Locked to YouTube Music in Safari**: Reads track title, artist, album artwork, duration, playback state, and exact `<video>` timestamp directly from your `music.youtube.com` tab in Safari. Other audio playing in other apps or browser tabs never steals focus.
+- **Playback Source Modes (Menu Bar → Playback Source)**:
+  - **YouTube Music (Safari) [Locked]** *(Default)*: Strictly locked to your `music.youtube.com` tab in Safari; other audio playing in other apps or tabs never steals focus.
+  - **Spotify [Locked]**: Strictly locked to the Spotify desktop app (with cover art & playback control).
+  - **Auto (Active Player)**: Automatically follows whichever active player is playing (YouTube Music in Safari, Spotify, Apple Music, or `media-control`).
 - **Borderless OLED Touch Bar UI**:
   - **Left**: Full-height `60×60px` (`30×30pt` @2x) square album cover art. Tap the cover in the Control Strip to expand to the full-width Touch Bar.
-  - **Center**: Large, crisp white left-aligned lyrics with smooth fade transitions and no background box. Tap the lyric text to invisibly toggle **Play / Pause**.
+  - **Center (Invisible Playback Gestures)**: Large, crisp white left-aligned lyrics with smooth fade transitions and no background box:
+    - **1 tap**: Play / Pause
+    - **2 taps**: Next song (Skip)
+    - **3 taps**: Previous song
   - **Right**: Double-width, bottom-up **Bass → Mid → Treble** live audio spectrum wave driven by a private CoreAudio Process Tap + `vDSP` FFT at 60fps, dynamically tinted to the album cover's accent color.
 - **Invisible Manual Lyric Sync (`±0.1s`)**:
   - Tap the **left half** of the beat wave to delay lyrics by **`−0.1s`**.
@@ -33,7 +39,7 @@ A native macOS Swift (AppKit) menu bar utility that displays real-time, time-syn
 ```bash
 chmod +x build.sh
 
-# Run unit tests (46 assertions)
+# Run unit tests (55 assertions)
 ./build.sh --test
 
 # Build build/TouchLyrics.app (arm64, macOS 15+)

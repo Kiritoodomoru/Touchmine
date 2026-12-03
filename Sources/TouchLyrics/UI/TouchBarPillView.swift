@@ -21,11 +21,18 @@ final class TouchBarPillView: NSView {
 
     private var currentText: String = ""
     private var isCurrentlyPlaying: Bool = false
+    private var lyricTapCount: Int = 0
+    private var lyricTapTimer: Timer?
+    private let multiTapWindow: TimeInterval = 0.30
 
     /// Called when the user taps the album cover art (used in Control Strip to expand full-width).
     var onCoverTap: (() -> Void)?
-    /// Called when the user taps the lyric text area (invisible Play/Pause).
+    /// Called when the user single-taps the lyric text area (invisible Play/Pause).
     var onLyricTap: (() -> Void)?
+    /// Called when the user double-taps the lyric text area (invisible Skip / Next Track).
+    var onLyricDoubleTap: (() -> Void)?
+    /// Called when the user triple-taps the lyric text area (invisible Previous Track).
+    var onLyricTripleTap: (() -> Void)?
     /// Called when the user taps the left half of the beat wave (`-0.1s` delay).
     var onOffsetDecrease: (() -> Void)?
     /// Called when the user taps the right half of the beat wave (`+0.1s` advance).
@@ -151,6 +158,9 @@ final class TouchBarPillView: NSView {
     }
 
     func stopAnimations() {
+        lyricTapTimer?.invalidate()
+        lyricTapTimer = nil
+        lyricTapCount = 0
         beatWaveView.stop()
     }
 
@@ -265,6 +275,7 @@ final class TouchBarPillView: NSView {
         // 1. Inside the beat wave -> invisible lyric timing editor:
         //    Left half of wave = -0.1s (delay lyrics), Right half of wave = +0.1s (advance lyrics).
         if tapPoint.x >= waveFrame.minX {
+            cancelPendingLyricTap()
             let waveMidX = waveFrame.midX
             if tapPoint.x < waveMidX {
                 onOffsetDecrease?()
@@ -276,11 +287,57 @@ final class TouchBarPillView: NSView {
 
         // 2. Inside the album cover -> optional cover action (expand full-width in Control Strip).
         if tapPoint.x <= coverFrame.maxX {
+            cancelPendingLyricTap()
             onCoverTap?()
             return
         }
 
-        // 3. Inside the lyric area ONLY -> invisible Play / Pause.
-        onLyricTap?()
+        // 3. Inside the lyric area ONLY -> invisible multi-tap playback control:
+        //    1 tap = Play/Pause, 2 taps = Skip (Next), 3 taps = Previous.
+        registerLyricTap()
+    }
+
+    private func registerLyricTap() {
+        lyricTapTimer?.invalidate()
+        lyricTapTimer = nil
+        lyricTapCount += 1
+
+        if lyricTapCount >= 3 {
+            lyricTapCount = 0
+            onLyricTripleTap?()
+            return
+        }
+
+        let timer = Timer(timeInterval: multiTapWindow, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.flushPendingLyricTap()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        lyricTapTimer = timer
+    }
+
+    private func flushPendingLyricTap() {
+        lyricTapTimer?.invalidate()
+        lyricTapTimer = nil
+        let count = lyricTapCount
+        lyricTapCount = 0
+
+        switch count {
+        case 1:
+            onLyricTap?()
+        case 2:
+            onLyricDoubleTap?()
+        case 3...:
+            onLyricTripleTap?()
+        default:
+            break
+        }
+    }
+
+    private func cancelPendingLyricTap() {
+        lyricTapTimer?.invalidate()
+        lyricTapTimer = nil
+        lyricTapCount = 0
     }
 }

@@ -254,6 +254,30 @@ func testSpectrumBassMidTrebleOrdering() {
     expect(bassPeak < midPeak && midPeak < treblePeak, "Spectrum order should be strictly Bass < Mid < Treble")
 }
 
+func testSpotifyAppleScriptParserAndDefaultMode() {
+    expectEqual(PlaybackSourceMode.allCases.first, .safariYouTubeMusic, "Default source mode should be Safari YouTube Music (Locked)")
+
+    let raw = "playing|||Do I Wanna Know?|||Arctic Monkeys|||AM|||https://i.scdn.co/image/ab67616d0000b273|||272394|||45.5"
+    guard let track = NowPlayingMonitor.parseAppleScriptOutput(
+        raw,
+        source: .spotify,
+        durationInMilliseconds: true,
+        capturedAt: Date(timeIntervalSince1970: 1_743_500_000)
+    ) else {
+        expect(false, "Should parse Spotify AppleScript output")
+        return
+    }
+
+    expectEqual(track.source, .spotify, "Source should be Spotify")
+    expectEqual(track.title, "Do I Wanna Know?", "Spotify title parsed")
+    expectEqual(track.artist, "Arctic Monkeys", "Spotify artist parsed")
+    expectEqual(track.album, "AM", "Spotify album parsed")
+    expectEqual(track.artworkURL, "https://i.scdn.co/image/ab67616d0000b273", "Spotify artwork URL parsed")
+    expect(abs(track.duration - 272.394) < 0.001, "Spotify duration converted from ms to seconds")
+    expect(abs(track.elapsedTime - 45.5) < 0.001, "Spotify elapsedTime parsed")
+    expect(track.isPlaying, "Spotify state should be playing")
+}
+
 @main
 struct TouchLyricsTestRunner {
     static func main() {
@@ -264,6 +288,7 @@ struct TouchLyricsTestRunner {
         testSafariYouTubeMusicParser()
         testManualOffsetShifting()
         testSpectrumBassMidTrebleOrdering()
+        testSpotifyAppleScriptParserAndDefaultMode()
 
         print("TouchLyricsTests: \(passedCount) passed, \(failedCount) failed")
         if failedCount > 0 {

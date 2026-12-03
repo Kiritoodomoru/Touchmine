@@ -1,41 +1,85 @@
 import AppKit
 import Foundation
 
-/// Diagnostics describing why Safari YouTube Music playback may currently be unavailable.
+/// User-selectable playback source lock mode. Defaults to YouTube Music (Safari) [Locked].
+enum PlaybackSourceMode: String, Sendable, Equatable, CaseIterable {
+    case safariYouTubeMusic = "safari_ytm"
+    case spotify = "spotify"
+    case auto = "auto"
+
+    var menuTitle: String {
+        switch self {
+        case .safariYouTubeMusic:
+            return "YouTube Music (Safari) [Locked]"
+        case .spotify:
+            return "Spotify [Locked]"
+        case .auto:
+            return "Auto (Active Player)"
+        }
+    }
+}
+
+/// Diagnostics describing the active source lock or why playback may be unavailable.
 enum MonitorDiagnostic: Sendable, Equatable {
-    case ready
+    case ready(mode: PlaybackSourceMode, activeSource: PlaybackSource)
     case safariNotRunning
     case noYouTubeMusicTab
     case javascriptFromAppleEventsDisabled
-    case automationPermissionDenied
+    case automationPermissionDenied(appName: String)
+    case spotifyNotRunning
+    case noActiveMedia
 
     var touchBarMessage: String {
         switch self {
-        case .ready:
-            return "♪ YouTube Music (Safari)"
+        case .ready(let mode, let activeSource):
+            switch mode {
+            case .safariYouTubeMusic:
+                return "♪ YouTube Music (Safari)"
+            case .spotify:
+                return "♪ Spotify"
+            case .auto:
+                return activeSource == .none ? "♪ TouchLyrics (Auto)" : "♪ \(activeSource.rawValue)"
+            }
         case .safariNotRunning:
             return "♪ Open YouTube Music in Safari"
         case .noYouTubeMusicTab:
             return "♪ Open music.youtube.com in Safari"
         case .javascriptFromAppleEventsDisabled:
             return "♪ Enable Safari: Allow JS from Apple Events"
-        case .automationPermissionDenied:
-            return "♪ Allow Safari Automation in Privacy"
+        case .automationPermissionDenied(let appName):
+            return "♪ Allow \(appName) Automation in Privacy"
+        case .spotifyNotRunning:
+            return "♪ Open Spotify"
+        case .noActiveMedia:
+            return "♪ No Track Playing"
         }
     }
 
     var menuBarMessage: String {
         switch self {
-        case .ready:
-            return "Locked: YouTube Music (Safari)"
+        case .ready(let mode, let activeSource):
+            switch mode {
+            case .safariYouTubeMusic:
+                return "Locked: YouTube Music (Safari)"
+            case .spotify:
+                return "Locked: Spotify"
+            case .auto:
+                return activeSource == .none
+                    ? "Auto: Listening for Active Player"
+                    : "Auto: \(activeSource.rawValue)"
+            }
         case .safariNotRunning:
             return "Safari Not Running (Locked to YT Music)"
         case .noYouTubeMusicTab:
             return "No music.youtube.com Tab in Safari"
         case .javascriptFromAppleEventsDisabled:
             return "Enable Safari → Develop → Allow JS from Apple Events"
-        case .automationPermissionDenied:
-            return "Grant Safari Automation Permission in System Settings"
+        case .automationPermissionDenied(let appName):
+            return "Grant \(appName) Automation Permission in System Settings"
+        case .spotifyNotRunning:
+            return "Spotify Not Running (Locked)"
+        case .noActiveMedia:
+            return "Auto: No Active Player"
         }
     }
 }
@@ -115,7 +159,7 @@ enum SafariYouTubeMusicParser {
     }
 }
 
-/// Stateful parser for NDJSON lines emitted by `media-control stream` (kept for optional use / testing).
+/// Stateful parser for NDJSON lines emitted by `media-control stream` (used in `auto` mode when installed).
 struct MediaControlStreamParser: Sendable {
     private var title: String?
     private var artist: String?
@@ -275,8 +319,11 @@ struct MediaControlStreamParser: Sendable {
     }
 }
 
-/// Strictly locked Now Playing monitor for YouTube Music (`music.youtube.com`) tabs in Safari.
-/// Ignores all other applications and non-YouTube Music browser tabs even when other audio is playing.
+/// Monitors Now Playing metadata & timing according to the active `PlaybackSourceMode`:
+/// - `safariYouTubeMusic` (default): strictly locked to `music.youtube.com` tabs in Safari.
+/// - `spotify`: strictly locked to the Spotify desktop app.
+/// - `auto`: uses `media-control stream` if available, otherwise picks the actively playing
+///   player across YouTube Music (Safari), Spotify, and Apple Music.
 @MainActor
 final class NowPlayingMonitor {
     enum PlaybackCommand: String, Sendable {
@@ -288,22 +335,125 @@ final class NowPlayingMonitor {
     var onTrackUpdate: ((NowPlayingTrack?) -> Void)?
     var onDiagnosticChange: ((MonitorDiagnostic) -> Void)?
 
+    private(set) var sourceMode: PlaybackSourceMode
+
+    private let streamQueue = DispatchQueue(label: "com.touchlyrics.mediacontrol.stream", qos: .utility)
+    private var mediaControlPath: String?
+    private var streamProcess: Process?
+    private var streamPipe: Pipe?
+
     private var pollTimer: Timer?
     private var isPolling = false
     private var isRunning = false
-    private var lastDiagnostic: MonitorDiagnostic = .ready
+    private var lastDiagnostic: MonitorDiagnostic
+    private var activeAutoSource: PlaybackSource = .none
+
+    init(sourceMode: PlaybackSourceMode = .safariYouTubeMusic) {
+        self.sourceMode = sourceMode
+        self.lastDiagnostic = .ready(mode: sourceMode, activeSource: .none)
+    }
 
     func start() {
         guard !isRunning else { return }
         isRunning = true
+        configurePipelineForCurrentMode()
+    }
 
-        pollSafariYouTubeMusicOnce()
+    func stop() {
+        isRunning = false
+        stopAllPipelines()
+    }
 
-        // Poll Safari's music.youtube.com tab every 1.0s while the 100ms local timer
-        // smoothly interpolates lyrics between ticks.
+    /// Switches between YouTube Music (Safari) [Locked], Spotify [Locked], and Auto.
+    func setSourceMode(_ mode: PlaybackSourceMode) {
+        guard sourceMode != mode else { return }
+        sourceMode = mode
+        activeAutoSource = .none
+
+        guard isRunning else {
+            emitDiagnostic(.ready(mode: mode, activeSource: .none))
+            return
+        }
+
+        stopAllPipelines()
+        emitDiagnostic(.ready(mode: mode, activeSource: .none))
+        configurePipelineForCurrentMode()
+    }
+
+    /// Forces an immediate poll for the active source mode.
+    func pollNow() {
+        guard isRunning else { return }
+        if sourceMode == .auto, streamProcess != nil {
+            return
+        }
+        pollOnceForCurrentMode()
+    }
+
+    /// Sends Play/Pause, Next, or Previous strictly to the locked source (or active Auto source).
+    func sendCommand(_ command: PlaybackCommand) {
+        switch sourceMode {
+        case .safariYouTubeMusic:
+            sendSafariYouTubeMusicCommand(command)
+        case .spotify:
+            sendAppAppleScriptCommand(command, appName: "Spotify", bundleID: "com.spotify.client")
+        case .auto:
+            if let path = mediaControlPath, streamProcess != nil {
+                sendMediaControlCommand(command, binaryPath: path)
+                return
+            }
+            switch activeAutoSource {
+            case .safariYouTubeMusic:
+                sendSafariYouTubeMusicCommand(command)
+            case .spotify:
+                sendAppAppleScriptCommand(command, appName: "Spotify", bundleID: "com.spotify.client")
+            case .appleMusic:
+                sendAppAppleScriptCommand(command, appName: "Music", bundleID: "com.apple.Music")
+            case .mediaControl:
+                if let path = mediaControlPath {
+                    sendMediaControlCommand(command, binaryPath: path)
+                }
+            case .none:
+                if isAppRunning(bundleIdentifier: "com.apple.Safari") {
+                    sendSafariYouTubeMusicCommand(command)
+                } else if isAppRunning(bundleIdentifier: "com.spotify.client") {
+                    sendAppAppleScriptCommand(command, appName: "Spotify", bundleID: "com.spotify.client")
+                } else if isAppRunning(bundleIdentifier: "com.apple.Music") {
+                    sendAppAppleScriptCommand(command, appName: "Music", bundleID: "com.apple.Music")
+                }
+            }
+        }
+    }
+
+    // MARK: - Pipeline Lifecycle
+
+    private func configurePipelineForCurrentMode() {
+        switch sourceMode {
+        case .safariYouTubeMusic, .spotify:
+            startPollingTimer()
+        case .auto:
+            mediaControlPath = Self.locateMediaControlBinary()
+            if let path = mediaControlPath {
+                startMediaControlStream(binaryPath: path)
+            } else {
+                startPollingTimer()
+            }
+        }
+    }
+
+    private func stopAllPipelines() {
+        pollTimer?.invalidate()
+        pollTimer = nil
+        isPolling = false
+        stopMediaControlStream()
+    }
+
+    private func startPollingTimer() {
+        guard pollTimer == nil else { return }
+        pollOnceForCurrentMode()
+
         let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.pollSafariYouTubeMusicOnce()
+                self?.pollOnceForCurrentMode()
             }
         }
         timer.tolerance = 0.1
@@ -311,46 +461,9 @@ final class NowPlayingMonitor {
         pollTimer = timer
     }
 
-    func stop() {
-        isRunning = false
-        pollTimer?.invalidate()
-        pollTimer = nil
-    }
-
-    /// Forces an immediate poll of YouTube Music in Safari.
-    func pollNow() {
-        pollSafariYouTubeMusicOnce()
-    }
-
-    /// Sends Play/Pause, Next, or Previous directly to the YouTube Music tab in Safari,
-    /// leaving all other audio sources untouched.
-    func sendCommand(_ command: PlaybackCommand) {
-        guard isSafariRunning() else { return }
-
-        let jsAction: String
-        switch command {
-        case .togglePlayPause:
-            jsAction = Self.jsTogglePlayPause
-        case .nextTrack:
-            jsAction = Self.jsNextTrack
-        case .previousTrack:
-            jsAction = Self.jsPreviousTrack
-        }
-
-        Task.detached(priority: .userInitiated) {
-            _ = Self.runOsaScript(Self.appleScriptCommandYouTubeMusic, arguments: [jsAction])
-            try? await Task.sleep(for: .milliseconds(220))
-            await MainActor.run { [weak self] in
-                self?.pollSafariYouTubeMusicOnce()
-            }
-        }
-    }
-
-    // MARK: - Safari YouTube Music Polling
-
-    private func isSafariRunning() -> Bool {
+    private func isAppRunning(bundleIdentifier: String) -> Bool {
         NSWorkspace.shared.runningApplications.contains {
-            $0.bundleIdentifier == "com.apple.Safari"
+            $0.bundleIdentifier == bundleIdentifier
         }
     }
 
@@ -360,52 +473,444 @@ final class NowPlayingMonitor {
         onDiagnosticChange?(diagnostic)
     }
 
-    private func pollSafariYouTubeMusicOnce() {
+    // MARK: - Polling Dispatch
+
+    private func pollOnceForCurrentMode() {
         guard isRunning, !isPolling else { return }
 
-        guard isSafariRunning() else {
+        switch sourceMode {
+        case .safariYouTubeMusic:
+            pollSafariYouTubeMusicLocked()
+        case .spotify:
+            pollSpotifyLocked()
+        case .auto:
+            pollAutoPlayers()
+        }
+    }
+
+    private func pollSafariYouTubeMusicLocked() {
+        guard isAppRunning(bundleIdentifier: "com.apple.Safari") else {
             emitDiagnostic(.safariNotRunning)
             onTrackUpdate?(nil)
             return
         }
 
         isPolling = true
-
         Task.detached(priority: .utility) { [weak self] in
-            let result = Self.runOsaScript(
-                Self.appleScriptQueryYouTubeMusic,
-                arguments: [Self.jsInspectYouTubeMusic]
-            )
-            let capturedAt = Date()
+            let outcome = Self.querySafariYouTubeMusic()
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.isPolling = false
+                guard self.isRunning, self.sourceMode == .safariYouTubeMusic else { return }
+
+                switch outcome {
+                case .track(let track):
+                    self.emitDiagnostic(.ready(mode: .safariYouTubeMusic, activeSource: .safariYouTubeMusic))
+                    self.onTrackUpdate?(track)
+                case .emptyTab:
+                    self.emitDiagnostic(.ready(mode: .safariYouTubeMusic, activeSource: .none))
+                    self.onTrackUpdate?(nil)
+                case .noYouTubeMusicTab:
+                    self.emitDiagnostic(.noYouTubeMusicTab)
+                    self.onTrackUpdate?(nil)
+                case .javascriptDisabled:
+                    self.emitDiagnostic(.javascriptFromAppleEventsDisabled)
+                    self.onTrackUpdate?(nil)
+                case .permissionDenied:
+                    self.emitDiagnostic(.automationPermissionDenied(appName: "Safari"))
+                    self.onTrackUpdate?(nil)
+                case .failed:
+                    self.onTrackUpdate?(nil)
+                }
+            }
+        }
+    }
+
+    private func pollSpotifyLocked() {
+        guard isAppRunning(bundleIdentifier: "com.spotify.client") else {
+            emitDiagnostic(.spotifyNotRunning)
+            onTrackUpdate?(nil)
+            return
+        }
+
+        isPolling = true
+        Task.detached(priority: .utility) { [weak self] in
+            let outcome = Self.querySpotify()
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.isPolling = false
+                guard self.isRunning, self.sourceMode == .spotify else { return }
+
+                switch outcome {
+                case .track(let track):
+                    self.emitDiagnostic(.ready(mode: .spotify, activeSource: .spotify))
+                    self.onTrackUpdate?(track)
+                case .stopped:
+                    self.emitDiagnostic(.ready(mode: .spotify, activeSource: .none))
+                    self.onTrackUpdate?(nil)
+                case .permissionDenied:
+                    self.emitDiagnostic(.automationPermissionDenied(appName: "Spotify"))
+                    self.onTrackUpdate?(nil)
+                case .failed:
+                    self.onTrackUpdate?(nil)
+                }
+            }
+        }
+    }
+
+    private func pollAutoPlayers() {
+        let safariRunning = isAppRunning(bundleIdentifier: "com.apple.Safari")
+        let spotifyRunning = isAppRunning(bundleIdentifier: "com.spotify.client")
+        let musicRunning = isAppRunning(bundleIdentifier: "com.apple.Music")
+
+        guard safariRunning || spotifyRunning || musicRunning else {
+            activeAutoSource = .none
+            emitDiagnostic(.noActiveMedia)
+            onTrackUpdate?(nil)
+            return
+        }
+
+        isPolling = true
+        Task.detached(priority: .utility) { [weak self] in
+            var candidates: [NowPlayingTrack] = []
+
+            if safariRunning, case .track(let ytmTrack) = Self.querySafariYouTubeMusic() {
+                candidates.append(ytmTrack)
+            }
+            if spotifyRunning, case .track(let spotifyTrack) = Self.querySpotify() {
+                candidates.append(spotifyTrack)
+            }
+            if musicRunning, let musicTrack = Self.queryAppleMusic() {
+                candidates.append(musicTrack)
+            }
+
+            let chosen = candidates.first(where: { $0.isPlaying }) ?? candidates.first
 
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.isPolling = false
-                guard self.isRunning else { return }
+                guard self.isRunning, self.sourceMode == .auto else { return }
 
-                if result.exitCode != 0 {
-                    let errLower = result.stderr.lowercased()
-                    if errLower.contains("allow javascript from apple events") {
-                        self.emitDiagnostic(.javascriptFromAppleEventsDisabled)
-                    } else if errLower.contains("not authorized") || errLower.contains("-1743") {
-                        self.emitDiagnostic(.automationPermissionDenied)
-                    }
+                if let chosen {
+                    self.activeAutoSource = chosen.source
+                    self.emitDiagnostic(.ready(mode: .auto, activeSource: chosen.source))
+                    self.onTrackUpdate?(chosen)
+                } else {
+                    self.activeAutoSource = .none
+                    self.emitDiagnostic(.noActiveMedia)
                     self.onTrackUpdate?(nil)
-                    return
                 }
-
-                let trimmed = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-                if trimmed == "NO_YTM_TAB" {
-                    self.emitDiagnostic(.noYouTubeMusicTab)
-                    self.onTrackUpdate?(nil)
-                    return
-                }
-
-                self.emitDiagnostic(.ready)
-                let track = SafariYouTubeMusicParser.parse(rawOutput: trimmed, receivedAt: capturedAt)
-                self.onTrackUpdate?(track)
             }
         }
+    }
+
+    // MARK: - Playback Commands
+
+    private func sendSafariYouTubeMusicCommand(_ command: PlaybackCommand) {
+        guard isAppRunning(bundleIdentifier: "com.apple.Safari") else { return }
+
+        let jsAction: String
+        switch command {
+        case .togglePlayPause: jsAction = Self.jsTogglePlayPause
+        case .nextTrack: jsAction = Self.jsNextTrack
+        case .previousTrack: jsAction = Self.jsPreviousTrack
+        }
+
+        Task.detached(priority: .userInitiated) {
+            _ = Self.runOsaScript(Self.appleScriptCommandYouTubeMusic, arguments: [jsAction])
+            try? await Task.sleep(for: .milliseconds(220))
+            await MainActor.run { [weak self] in
+                self?.pollNow()
+            }
+        }
+    }
+
+    private func sendAppAppleScriptCommand(
+        _ command: PlaybackCommand,
+        appName: String,
+        bundleID: String
+    ) {
+        guard isAppRunning(bundleIdentifier: bundleID) else { return }
+
+        let action: String
+        switch command {
+        case .togglePlayPause: action = "playpause"
+        case .nextTrack: action = "next track"
+        case .previousTrack: action = "previous track"
+        }
+
+        let script = "tell application \"\(appName)\" to \(action)"
+        Task.detached(priority: .userInitiated) {
+            _ = Self.runOsaScript(script, arguments: [])
+            try? await Task.sleep(for: .milliseconds(220))
+            await MainActor.run { [weak self] in
+                self?.pollNow()
+            }
+        }
+    }
+
+    private func sendMediaControlCommand(_ command: PlaybackCommand, binaryPath: String) {
+        let subcommand: String
+        switch command {
+        case .togglePlayPause: subcommand = "toggle-play-pause"
+        case .nextTrack: subcommand = "next-track"
+        case .previousTrack: subcommand = "previous-track"
+        }
+        Task.detached(priority: .userInitiated) {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: binaryPath)
+            process.arguments = [subcommand]
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            try? process.run()
+            process.waitUntilExit()
+        }
+    }
+
+    // MARK: - media-control Stream (Auto Mode)
+
+    private static func locateMediaControlBinary() -> String? {
+        var candidates: [String] = []
+        if let bundled = Bundle.main.path(forResource: "media-control", ofType: nil) {
+            candidates.append(bundled)
+        }
+        candidates.append(contentsOf: [
+            "/opt/homebrew/bin/media-control",
+            "/usr/local/bin/media-control",
+            "/usr/bin/media-control",
+        ])
+        if let pathEnv = ProcessInfo.processInfo.environment["PATH"] {
+            for dir in pathEnv.split(separator: ":") {
+                candidates.append("\(dir)/media-control")
+            }
+        }
+        let fm = FileManager.default
+        return candidates.first { fm.isExecutableFile(atPath: $0) }
+    }
+
+    private func startMediaControlStream(binaryPath: String) {
+        stopMediaControlStream()
+
+        let process = Process()
+        let stdoutPipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: binaryPath)
+        process.arguments = ["stream"]
+        process.standardOutput = stdoutPipe
+        process.standardError = FileHandle.nullDevice
+
+        final class StreamBufferBox: @unchecked Sendable {
+            var buffer = Data()
+            var parser = MediaControlStreamParser()
+        }
+        let stateBox = StreamBufferBox()
+
+        stdoutPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let chunk = handle.availableData
+            guard !chunk.isEmpty else {
+                handle.readabilityHandler = nil
+                return
+            }
+
+            self?.streamQueue.async {
+                stateBox.buffer.append(chunk)
+                let newline = UInt8(ascii: "\n")
+
+                while let nlIndex = stateBox.buffer.firstIndex(of: newline) {
+                    let lineData = stateBox.buffer.subdata(in: stateBox.buffer.startIndex..<nlIndex)
+                    stateBox.buffer.removeSubrange(stateBox.buffer.startIndex...nlIndex)
+
+                    guard let line = String(data: lineData, encoding: .utf8)?
+                        .trimmingCharacters(in: .whitespacesAndNewlines),
+                          !line.isEmpty
+                    else { continue }
+
+                    if let parsedUpdate = stateBox.parser.consume(line: line, receivedAt: Date()) {
+                        Task { @MainActor [weak self] in
+                            guard let self, self.isRunning, self.sourceMode == .auto else { return }
+                            self.activeAutoSource = parsedUpdate?.source ?? .none
+                            self.emitDiagnostic(.ready(mode: .auto, activeSource: self.activeAutoSource))
+                            self.onTrackUpdate?(parsedUpdate)
+                        }
+                    }
+                }
+            }
+        }
+
+        process.terminationHandler = { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isRunning, self.sourceMode == .auto else { return }
+                self.stopMediaControlStream()
+                self.startPollingTimer()
+            }
+        }
+
+        do {
+            try process.run()
+            self.streamProcess = process
+            self.streamPipe = stdoutPipe
+        } catch {
+            stopMediaControlStream()
+            startPollingTimer()
+        }
+    }
+
+    private func stopMediaControlStream() {
+        streamPipe?.fileHandleForReading.readabilityHandler = nil
+        if let process = streamProcess, process.isRunning {
+            process.terminate()
+        }
+        streamProcess = nil
+        streamPipe = nil
+    }
+
+    // MARK: - Player Queries
+
+    private enum SafariQueryOutcome: Sendable {
+        case track(NowPlayingTrack)
+        case emptyTab
+        case noYouTubeMusicTab
+        case javascriptDisabled
+        case permissionDenied
+        case failed
+    }
+
+    private enum SpotifyQueryOutcome: Sendable {
+        case track(NowPlayingTrack)
+        case stopped
+        case permissionDenied
+        case failed
+    }
+
+    private nonisolated static func querySafariYouTubeMusic() -> SafariQueryOutcome {
+        let result = runOsaScript(appleScriptQueryYouTubeMusic, arguments: [jsInspectYouTubeMusic])
+        let capturedAt = Date()
+
+        if result.exitCode != 0 {
+            let errLower = result.stderr.lowercased()
+            if errLower.contains("allow javascript from apple events") {
+                return .javascriptDisabled
+            }
+            if errLower.contains("not authorized") || errLower.contains("-1743") {
+                return .permissionDenied
+            }
+            return .failed
+        }
+
+        let trimmed = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed == "NO_YTM_TAB" {
+            return .noYouTubeMusicTab
+        }
+        if trimmed.isEmpty {
+            return .emptyTab
+        }
+
+        if let track = SafariYouTubeMusicParser.parse(rawOutput: trimmed, receivedAt: capturedAt) {
+            return .track(track)
+        }
+        return .emptyTab
+    }
+
+    private nonisolated static func querySpotify() -> SpotifyQueryOutcome {
+        let script = """
+        tell application "Spotify"
+            if player state is stopped then return ""
+            set st to (player state as string)
+            set trName to name of current track
+            set trArtist to artist of current track
+            set trAlbum to album of current track
+            set trArt to ""
+            try
+                set trArt to artwork url of current track
+            end try
+            set trDur to duration of current track
+            set trPos to player position
+            return st & "|||" & trName & "|||" & trArtist & "|||" & trAlbum & "|||" & trArt & "|||" & (trDur as string) & "|||" & (trPos as string)
+        end tell
+        """
+        let result = runOsaScript(script, arguments: [])
+        let capturedAt = Date()
+
+        if result.exitCode != 0 {
+            let errLower = result.stderr.lowercased()
+            if errLower.contains("not authorized") || errLower.contains("-1743") {
+                return .permissionDenied
+            }
+            return .failed
+        }
+
+        let output = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !output.isEmpty else { return .stopped }
+
+        if let track = parseAppleScriptOutput(
+            output,
+            source: .spotify,
+            durationInMilliseconds: true,
+            capturedAt: capturedAt
+        ) {
+            return .track(track)
+        }
+        return .stopped
+    }
+
+    private nonisolated static func queryAppleMusic() -> NowPlayingTrack? {
+        let script = """
+        tell application "Music"
+            if player state is stopped then return ""
+            set st to (player state as string)
+            set trName to name of current track
+            set trArtist to artist of current track
+            set trAlbum to album of current track
+            set trDur to duration of current track
+            set trPos to player position
+            return st & "|||" & trName & "|||" & trArtist & "|||" & trAlbum & "||||||" & (trDur as string) & "|||" & (trPos as string)
+        end tell
+        """
+        let result = runOsaScript(script, arguments: [])
+        guard result.exitCode == 0 else { return nil }
+        let output = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !output.isEmpty else { return nil }
+        return parseAppleScriptOutput(
+            output,
+            source: .appleMusic,
+            durationInMilliseconds: false,
+            capturedAt: Date()
+        )
+    }
+
+    nonisolated static func parseAppleScriptOutput(
+        _ raw: String,
+        source: PlaybackSource,
+        durationInMilliseconds: Bool,
+        capturedAt: Date = Date()
+    ) -> NowPlayingTrack? {
+        let parts = raw.components(separatedBy: "|||")
+        guard parts.count >= 7 else { return nil }
+
+        let state = parts[0].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let title = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return nil }
+
+        let artist = parts[2].trimmingCharacters(in: .whitespacesAndNewlines)
+        let album = parts[3].trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawArtwork = parts[4].trimmingCharacters(in: .whitespacesAndNewlines)
+        let artworkURL = rawArtwork.isEmpty ? nil : rawArtwork
+
+        let rawDuration = Double(parts[5].replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        let duration = durationInMilliseconds ? (rawDuration / 1000.0) : rawDuration
+        let elapsed = Double(parts[6].replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        let rate = (state == "playing") ? 1.0 : 0.0
+
+        return NowPlayingTrack(
+            title: title,
+            artist: artist,
+            album: album,
+            artworkURL: artworkURL,
+            duration: max(0, duration),
+            elapsedTime: max(0, elapsed),
+            playbackRate: rate,
+            timestamp: capturedAt,
+            source: source
+        )
     }
 
     // MARK: - AppleScript & JavaScript Payloads
