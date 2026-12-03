@@ -42,3 +42,10 @@ chmod +x build.sh
 # Build and launch immediately
 ./build.sh --run
 ```
+
+## Support (Optional)
+
+Touchmine is 100% free and open source under the [MIT License](LICENSE) — no payment or account is ever required to download, build, or use it.
+
+If Touchmine makes your Touch Bar a little more fun and you'd like to support its development, you can optionally use the **Sponsor** button at the top of this repository (or [GitHub Sponsors](https://github.com/sponsors/Kiritoodomoru)). Thank you!
+
