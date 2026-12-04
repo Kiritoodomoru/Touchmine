@@ -255,46 +255,48 @@ final class TouchBarPillView: NSView {
     }
 
     private func applyAmbientLightingColors(from accent: NSColor) {
-        let palette = BeatWaveView.spectrumPalette(from: accent)
+        let stage = BeatWaveView.stageLightColors(from: accent)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
+        // Contrasting Bass (deep cover root), Beat (shifted cover accent), and Treble (bright highlight)
         djBassFloodLayer.colors = [
-            palette.bass.withAlphaComponent(0.78).cgColor,
-            palette.bass.withAlphaComponent(0.32).cgColor,
+            stage.bass.withAlphaComponent(0.92).cgColor,
+            stage.bass.withAlphaComponent(0.42).cgColor,
             NSColor.clear.cgColor,
         ]
-        djBassFloodLayer.locations = [0.0, 0.52, 1.0]
+        djBassFloodLayer.locations = [0.0, 0.48, 1.0]
 
         djCenterBeatLightLayer.colors = [
-            palette.mid.withAlphaComponent(0.66).cgColor,
-            palette.mid.withAlphaComponent(0.24).cgColor,
+            stage.beat.withAlphaComponent(0.88).cgColor,
+            stage.beat.withAlphaComponent(0.36).cgColor,
             NSColor.clear.cgColor,
         ]
-        djCenterBeatLightLayer.locations = [0.0, 0.52, 1.0]
+        djCenterBeatLightLayer.locations = [0.0, 0.48, 1.0]
 
         djRightSparkLightLayer.colors = [
-            palette.treble.withAlphaComponent(0.74).cgColor,
-            palette.treble.withAlphaComponent(0.28).cgColor,
+            stage.treble.withAlphaComponent(0.90).cgColor,
+            stage.treble.withAlphaComponent(0.38).cgColor,
             NSColor.clear.cgColor,
         ]
-        djRightSparkLightLayer.locations = [0.0, 0.52, 1.0]
+        djRightSparkLightLayer.locations = [0.0, 0.48, 1.0]
 
-        coverGlowLayer.backgroundColor = palette.bass.withAlphaComponent(0.62).cgColor
-        coverGlowLayer.shadowColor = palette.mid.withAlphaComponent(1.0).cgColor
+        coverGlowLayer.backgroundColor = stage.bass.withAlphaComponent(0.75).cgColor
+        coverGlowLayer.shadowColor = stage.bass.withAlphaComponent(1.0).cgColor
         CATransaction.commit()
     }
 
     private func wireBeatLightingCallback() {
-        beatWaveView.onBeatEnergyUpdate = { [weak self] bassHit, kickHit, midHit, trebleHit in
+        beatWaveView.onJugglingLightUpdate = { [weak self] state in
             guard let self, self.isDJMode else { return }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             if self.isCurrentlyPlaying {
-                self.djBassFloodLayer.opacity = Float(min(1.0, 0.18 + bassHit * 0.82))
-                self.djCenterBeatLightLayer.opacity = Float(min(0.95, 0.12 + max(kickHit, midHit * 0.85) * 0.83))
-                self.djRightSparkLightLayer.opacity = Float(min(0.98, 0.14 + max(trebleHit, bassHit * 0.55) * 0.84))
-                self.coverGlowLayer.opacity = Float(min(1.0, 0.25 + max(bassHit, kickHit * 0.85) * 0.75))
+                // Bass hits flash left/cover in Bass color; Beat hits flash center in Beat color; Treble hits flash right!
+                self.djBassFloodLayer.opacity = Float(min(1.0, state.bassLeft * 0.96 + state.bassCenter * 0.30))
+                self.djCenterBeatLightLayer.opacity = Float(min(0.96, state.beatLeft * 0.92 + state.beatRight * 0.45))
+                self.djRightSparkLightLayer.opacity = Float(min(0.98, state.trebleSpark * 0.95 + state.beatRight * 0.35))
+                self.coverGlowLayer.opacity = Float(min(1.0, max(state.bassLeft, state.bassCenter) * 0.98))
             } else {
                 self.djBassFloodLayer.opacity = 0
                 self.djCenterBeatLightLayer.opacity = 0

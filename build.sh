@@ -16,6 +16,7 @@ SDK_PATH="$(xcrun --show-sdk-path)"
 OPT_FLAGS=(-O -whole-module-optimization)
 RUN_AFTER_BUILD=false
 RUN_TESTS=false
+CREATE_DMG=false
 
 for arg in "$@"; do
     case "$arg" in
@@ -28,6 +29,9 @@ for arg in "$@"; do
         --test)
             RUN_TESTS=true
             ;;
+        --dmg)
+            CREATE_DMG=true
+            ;;
         -h|--help)
             cat <<EOF
 Usage: ./build.sh [options]
@@ -36,6 +40,7 @@ Options:
   --debug   Build with debug symbols and no optimization
   --run     Launch build/TouchLyrics.app after compiling
   --test    Compile and run unit tests
+  --dmg     Package a drag-and-drop Touchmine .dmg installer
   -h,--help Show this help message
 EOF
             exit 0
@@ -121,6 +126,28 @@ fi
 
 echo "==> Built: ${APP_BUNDLE}"
 echo "    Launch with: open \"${APP_BUNDLE}\""
+
+if [ "$CREATE_DMG" = true ]; then
+    VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${INFO_PLIST}")"
+    DMG_STAGE="${BUILD_DIR}/dmg-stage"
+    DMG_PATH="${BUILD_DIR}/Touchmine-v${VERSION}-arm64.dmg"
+
+    echo "==> Packaging drag-and-drop installer: ${DMG_PATH}..."
+    rm -rf "${DMG_STAGE}" "${DMG_PATH}"
+    mkdir -p "${DMG_STAGE}"
+    cp -R "${APP_BUNDLE}" "${DMG_STAGE}/${APP_NAME}.app"
+    ln -s /Applications "${DMG_STAGE}/Applications"
+
+    hdiutil create \
+        -volname "Touchmine" \
+        -srcfolder "${DMG_STAGE}" \
+        -ov \
+        -format UDZO \
+        "${DMG_PATH}" >/dev/null
+
+    rm -rf "${DMG_STAGE}"
+    echo "==> Created DMG: ${DMG_PATH}"
+fi
 
 if [ "$RUN_AFTER_BUILD" = true ]; then
     echo "==> Launching ${APP_NAME}.app..."

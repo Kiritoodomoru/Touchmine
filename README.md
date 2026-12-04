@@ -2,6 +2,12 @@
 
 A native macOS Swift (AppKit) menu bar utility that displays real-time, time-synced song lyrics, full-height album cover art, and a live Bass → Mid → Treble audio spectrum wave directly inside the MacBook Pro Touch Bar Control Strip — supporting **YouTube Music in Safari [Locked]** (default), **Spotify [Locked]**, and **Auto (Active Player)**.
 
+## Quick Install (Drag & Drop)
+
+1. Download the latest **`.dmg`** installer from [**GitHub Releases**](https://github.com/Kiritoodomoru/Touchmine/releases/latest).
+2. Open the `.dmg` and drag **`TouchLyrics.app`** into **`Applications`**.
+3. Launch **TouchLyrics** from Applications (first time: right-click → **Open** if macOS asks about an ad-hoc signed app).
+
 ## Features
 
 - **Playback Source Modes (Menu Bar → Playback Source)**:
@@ -17,7 +23,7 @@ A native macOS Swift (AppKit) menu bar utility that displays real-time, time-syn
   - **Right**: Double-width, bottom-up **Bass → Mid → Treble** live audio spectrum wave driven by a private CoreAudio Process Tap + `vDSP` FFT at 60fps, with subtle cover-matched color gradation across Bass, Mid, and Treble.
 - **Automatic DJ Mode**:
   - Automatically activates when a track's title includes `"DJ"`, `"remix"`, `"RMX"`, or `"Drop"`, **or** whenever no lyrics are available for the track.
-  - Expands the wave **2.5× wider** (`70` bars in Control Strip / `100` bars in full-width) in the same clean bar style, and fires a **bright multi-light cover-matched stage rig** (sub-bass punch, kick beam, mid wash, treble flash, sweeping beam, cover aura, and luminous peak flash).
+  - Expands the wave **2.5× wider** (`70` bars in Control Strip / `100` bars in full-width) in the same clean bar style, and fires a **juggling multi-light cover-matched stage rig** where **Bass hits**, **Beat/Snare hits**, and **Treble hits** flash separate alternating lights in contrasting cover-derived colors.
 - **Invisible Manual Lyric Sync (`±0.1s`)**:
   - Tap the **left half** of the beat wave to delay lyrics by **`−0.1s`**.
   - Tap the **right half** of the beat wave to advance lyrics by **`+0.1s`**.
@@ -42,11 +48,14 @@ A native macOS Swift (AppKit) menu bar utility that displays real-time, time-syn
 ```bash
 chmod +x build.sh
 
-# Run unit tests (68 assertions)
+# Run unit tests (71 assertions)
 ./build.sh --test
 
 # Build build/TouchLyrics.app (arm64, macOS 15+)
 ./build.sh
+
+# Build + package drag-and-drop .dmg installer
+./build.sh --dmg
 
 # Build and launch immediately
 ./build.sh --run

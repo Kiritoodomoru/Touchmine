@@ -338,6 +338,14 @@ func testDJModeDetectionAndSpectrumGradation() {
     let trebleHue = palette.treble.usingColorSpace(.sRGB)?.hueComponent ?? -1
     expect(abs(bassHue - midHue) > 0.02, "Bass hue should subtly shift from Mid cover hue")
     expect(abs(trebleHue - midHue) > 0.02, "Treble hue should subtly shift from Mid cover hue")
+
+    let stage = BeatWaveView.stageLightColors(from: coverAccent)
+    let stageBassHue = stage.bass.usingColorSpace(.sRGB)?.hueComponent ?? -1
+    let stageBeatHue = stage.beat.usingColorSpace(.sRGB)?.hueComponent ?? -1
+    let stageTrebleHue = stage.treble.usingColorSpace(.sRGB)?.hueComponent ?? -1
+    expect(abs(stageBassHue - stageBeatHue) > 0.10, "Bass and Beat juggling lights should have distinct hues")
+    expect(abs(stageBeatHue - stageTrebleHue) > 0.08, "Beat and Treble juggling lights should have distinct hues")
+    expect(abs(stageBassHue - stageTrebleHue) > 0.18, "Bass and Treble juggling lights should have distinct hues")
 }
 
 @main
