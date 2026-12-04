@@ -3,7 +3,7 @@ import QuartzCore
 
 /// Real-time bottom-up Bass → Mid → Treble audio spectrum waveform rendered on the right side
 /// of the Touch Bar lyric view. Supports Normal mode and automatic 2.5× wider DJ Mode with
-/// subtle cover-matched Bass/Mid/Treble color gradation and reactive beat/bass lighting.
+/// subtle cover-matched Bass/Mid/Treble color gradation and a multi-light dynamic beat & bass rig.
 @MainActor
 final class BeatWaveView: NSView {
     struct SpectrumPalette: Sendable {
@@ -22,26 +22,44 @@ final class BeatWaveView: NSView {
 
     private weak var spectrumAnalyzer: AudioSpectrumAnalyzer?
     private var barLayers: [CALayer] = []
+    private var baseBarColors: [NSColor] = []
     private var currentHeights: [CGFloat] = []
 
-    // DJ Mode beat-reactive ambient lighting layers behind the bars
-    private let bassGlowLayer = CAGradientLayer()
-    private let midGlowLayer = CAGradientLayer()
-    private let trebleGlowLayer = CAGradientLayer()
-    private let djBaselineLayer = CAGradientLayer()
+    // Multi-light DJ Mode stage rig behind the wave bars (no bottom line)
+    private let subBassSpotLayer = CAGradientLayer()
+    private let kickBeamLayer = CAGradientLayer()
+    private let midSpotLayer = CAGradientLayer()
+    private let trebleSpotLayer = CAGradientLayer()
+    private let sweepBeamLayer = CAGradientLayer()
 
     private var phase: Double = 0
+    private var sweepPosition: CGFloat = 0.25
     private var animationTimer: Timer?
     private var isPlaying: Bool = false
     private(set) var isDJMode: Bool = false
     private var accentColor: NSColor = NSColor(calibratedWhite: 0.95, alpha: 1.0)
     private var palette: SpectrumPalette
-    private var avgBassEnergy: CGFloat = 0.25
 
-    var onBeatEnergyUpdate: ((_ bass: CGFloat, _ mid: CGFloat, _ treble: CGFloat, _ kick: CGFloat) -> Void)?
+    // Moving baselines & punchy transient hit envelopes for multi-light flashes
+    private var avgSubBass: CGFloat = 0.20
+    private var avgBass: CGFloat = 0.22
+    private var avgMid: CGFloat = 0.22
+    private var avgTreble: CGFloat = 0.18
+
+    private var bassHitEnvelope: CGFloat = 0
+    private var kickHitEnvelope: CGFloat = 0
+    private var midHitEnvelope: CGFloat = 0
+    private var trebleHitEnvelope: CGFloat = 0
+
+    /// Emits live punchy hit envelopes `(bassHit, kickHit, midHit, trebleHit)` in `[0, 1]` at 60fps.
+    var onBeatEnergyUpdate: ((_ bassHit: CGFloat, _ kickHit: CGFloat, _ midHit: CGFloat, _ trebleHit: CGFloat) -> Void)?
 
     private var barCount: Int {
         isDJMode ? djBarCount : normalBarCount
+    }
+
+    private var allLightingLayers: [CAGradientLayer] {
+        [subBassSpotLayer, kickBeamLayer, midSpotLayer, trebleSpotLayer, sweepBeamLayer]
     }
 
     init(
@@ -92,7 +110,9 @@ final class BeatWaveView: NSView {
         guard isPlaying != playing else { return }
         isPlaying = playing
         if !playing {
+            resetHitEnvelopes()
             clearLightingOpacity()
+            applyBarColors()
             onBeatEnergyUpdate?(0, 0, 0, 0)
         }
         ensureAnimationTimerRunning()
@@ -112,15 +132,14 @@ final class BeatWaveView: NSView {
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        bassGlowLayer.isHidden = !enabled
-        midGlowLayer.isHidden = !enabled
-        trebleGlowLayer.isHidden = !enabled
-        djBaselineLayer.isHidden = !enabled
+        for light in allLightingLayers {
+            light.isHidden = !enabled
+            if !enabled {
+                light.opacity = 0
+            }
+        }
         if !enabled {
-            bassGlowLayer.opacity = 0
-            midGlowLayer.opacity = 0
-            trebleGlowLayer.opacity = 0
-            djBaselineLayer.opacity = 0
+            resetHitEnvelopes()
             onBeatEnergyUpdate?(0, 0, 0, 0)
         }
         CATransaction.commit()
@@ -150,9 +169,9 @@ final class BeatWaveView: NSView {
 
         if s < 0.12 {
             return SpectrumPalette(
-                bass: NSColor(calibratedHue: 0.62, saturation: 0.32, brightness: 0.85, alpha: 1.0),
-                mid: NSColor(calibratedHue: 0.56, saturation: 0.08, brightness: 0.98, alpha: 1.0),
-                treble: NSColor(calibratedHue: 0.52, saturation: 0.34, brightness: 1.0, alpha: 1.0)
+                bass: NSColor(calibratedHue: 0.62, saturation: 0.34, brightness: 0.90, alpha: 1.0),
+                mid: NSColor(calibratedHue: 0.56, saturation: 0.08, brightness: 1.0, alpha: 1.0),
+                treble: NSColor(calibratedHue: 0.52, saturation: 0.36, brightness: 1.0, alpha: 1.0)
             )
         }
 
@@ -162,13 +181,13 @@ final class BeatWaveView: NSView {
         let bass = NSColor(
             calibratedHue: bassHue,
             saturation: min(1.0, s + 0.14),
-            brightness: max(0.84, b * 0.94),
+            brightness: max(0.88, b * 0.96),
             alpha: 1.0
         )
         let mid = NSColor(
             calibratedHue: h,
             saturation: min(0.95, max(0.38, s)),
-            brightness: max(0.92, b),
+            brightness: max(0.95, b),
             alpha: 1.0
         )
         let treble = NSColor(
@@ -191,6 +210,10 @@ final class BeatWaveView: NSView {
         return NSColor(srgbRed: r, green: g, blue: b, alpha: a)
     }
 
+    private nonisolated static func brightened(_ color: NSColor, towardWhite amount: CGFloat) -> NSColor {
+        interpolateColor(from: color, to: .white, t: amount)
+    }
+
     private func colorForNormalizedPosition(_ u: CGFloat) -> NSColor {
         if u <= 0.5 {
             return Self.interpolateColor(from: palette.bass, to: palette.mid, t: u / 0.5)
@@ -199,6 +222,17 @@ final class BeatWaveView: NSView {
     }
 
     // MARK: - Private Setup & Animation
+
+    private func resetHitEnvelopes() {
+        avgSubBass = 0.20
+        avgBass = 0.22
+        avgMid = 0.22
+        avgTreble = 0.18
+        bassHitEnvelope = 0
+        kickHitEnvelope = 0
+        midHitEnvelope = 0
+        trebleHitEnvelope = 0
+    }
 
     private func setupLightingLayers() {
         guard let rootLayer = self.layer else { return }
@@ -211,58 +245,64 @@ final class BeatWaveView: NSView {
             "colors": NSNull(),
         ]
 
-        for glow in [bassGlowLayer, midGlowLayer, trebleGlowLayer] {
-            glow.startPoint = CGPoint(x: 0.5, y: 0.0)
-            glow.endPoint = CGPoint(x: 0.5, y: 1.0)
-            glow.opacity = 0
-            glow.isHidden = !isDJMode
-            glow.actions = zeroActions
-            rootLayer.addSublayer(glow)
+        for light in allLightingLayers {
+            light.type = .radial
+            light.startPoint = CGPoint(x: 0.5, y: 0.15)
+            light.endPoint = CGPoint(x: 1.0, y: 1.0)
+            light.opacity = 0
+            light.isHidden = !isDJMode
+            light.actions = zeroActions
+            rootLayer.addSublayer(light)
         }
-
-        djBaselineLayer.startPoint = CGPoint(x: 0.0, y: 0.5)
-        djBaselineLayer.endPoint = CGPoint(x: 1.0, y: 0.5)
-        djBaselineLayer.cornerRadius = 0.75
-        djBaselineLayer.opacity = 0
-        djBaselineLayer.isHidden = !isDJMode
-        djBaselineLayer.actions = zeroActions
-        rootLayer.addSublayer(djBaselineLayer)
 
         applyLightingColors()
         updateLightingFrames()
     }
 
     private func applyLightingColors() {
+        let hotBass = Self.brightened(palette.bass, towardWhite: 0.34)
+        let hotKick = Self.brightened(Self.interpolateColor(from: palette.bass, to: palette.mid, t: 0.4), towardWhite: 0.38)
+        let hotMid = Self.brightened(palette.mid, towardWhite: 0.32)
+        let hotTreble = Self.brightened(palette.treble, towardWhite: 0.42)
+        let hotSweep = Self.brightened(palette.mid, towardWhite: 0.55)
+
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
-        bassGlowLayer.colors = [
-            palette.bass.withAlphaComponent(0.70).cgColor,
-            palette.bass.withAlphaComponent(0.22).cgColor,
+        subBassSpotLayer.colors = [
+            hotBass.withAlphaComponent(0.96).cgColor,
+            palette.bass.withAlphaComponent(0.58).cgColor,
             NSColor.clear.cgColor,
         ]
-        bassGlowLayer.locations = [0.0, 0.55, 1.0]
+        subBassSpotLayer.locations = [0.0, 0.48, 1.0]
 
-        midGlowLayer.colors = [
-            palette.mid.withAlphaComponent(0.62).cgColor,
-            palette.mid.withAlphaComponent(0.18).cgColor,
+        kickBeamLayer.colors = [
+            hotKick.withAlphaComponent(0.92).cgColor,
+            palette.mid.withAlphaComponent(0.48).cgColor,
             NSColor.clear.cgColor,
         ]
-        midGlowLayer.locations = [0.0, 0.55, 1.0]
+        kickBeamLayer.locations = [0.0, 0.48, 1.0]
 
-        trebleGlowLayer.colors = [
-            palette.treble.withAlphaComponent(0.66).cgColor,
-            palette.treble.withAlphaComponent(0.20).cgColor,
+        midSpotLayer.colors = [
+            hotMid.withAlphaComponent(0.88).cgColor,
+            palette.mid.withAlphaComponent(0.45).cgColor,
             NSColor.clear.cgColor,
         ]
-        trebleGlowLayer.locations = [0.0, 0.55, 1.0]
+        midSpotLayer.locations = [0.0, 0.50, 1.0]
 
-        djBaselineLayer.colors = [
-            palette.bass.cgColor,
-            palette.mid.cgColor,
-            palette.treble.cgColor,
+        trebleSpotLayer.colors = [
+            hotTreble.withAlphaComponent(0.92).cgColor,
+            palette.treble.withAlphaComponent(0.48).cgColor,
+            NSColor.clear.cgColor,
         ]
-        djBaselineLayer.locations = [0.0, 0.5, 1.0]
+        trebleSpotLayer.locations = [0.0, 0.48, 1.0]
+
+        sweepBeamLayer.colors = [
+            hotSweep.withAlphaComponent(0.95).cgColor,
+            palette.treble.withAlphaComponent(0.44).cgColor,
+            NSColor.clear.cgColor,
+        ]
+        sweepBeamLayer.locations = [0.0, 0.45, 1.0]
 
         CATransaction.commit()
     }
@@ -273,20 +313,23 @@ final class BeatWaveView: NSView {
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        bassGlowLayer.frame = CGRect(x: 0, y: 0, width: totalWidth * 0.34, height: height)
-        midGlowLayer.frame = CGRect(x: totalWidth * 0.28, y: 0, width: totalWidth * 0.44, height: height)
-        trebleGlowLayer.frame = CGRect(x: totalWidth * 0.64, y: 0, width: totalWidth * 0.36, height: height)
-        djBaselineLayer.frame = CGRect(x: 0, y: 0, width: totalWidth, height: 1.5)
+        subBassSpotLayer.frame = CGRect(x: -totalWidth * 0.04, y: 0, width: totalWidth * 0.42, height: height)
+        kickBeamLayer.frame = CGRect(x: totalWidth * 0.16, y: 0, width: totalWidth * 0.40, height: height)
+        midSpotLayer.frame = CGRect(x: totalWidth * 0.34, y: 0, width: totalWidth * 0.40, height: height)
+        trebleSpotLayer.frame = CGRect(x: totalWidth * 0.60, y: 0, width: totalWidth * 0.44, height: height)
+
+        let sweepW = totalWidth * 0.34
+        let sweepX = (totalWidth - sweepW) * sweepPosition
+        sweepBeamLayer.frame = CGRect(x: sweepX, y: 0, width: sweepW, height: height)
         CATransaction.commit()
     }
 
     private func clearLightingOpacity() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        bassGlowLayer.opacity = 0
-        midGlowLayer.opacity = 0
-        trebleGlowLayer.opacity = 0
-        djBaselineLayer.opacity = 0
+        for light in allLightingLayers {
+            light.opacity = 0
+        }
         CATransaction.commit()
     }
 
@@ -326,12 +369,19 @@ final class BeatWaveView: NSView {
     private func applyBarColors() {
         let stateAlpha: CGFloat = isPlaying ? 0.98 : 0.36
         let count = barLayers.count
+        baseBarColors = (0..<count).map { i in
+            let u = CGFloat(i) / CGFloat(max(1, count - 1))
+            return colorForNormalizedPosition(u)
+        }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         for (i, bar) in barLayers.enumerated() {
             let u = CGFloat(i) / CGFloat(max(1, count - 1))
-            let bandColor = colorForNormalizedPosition(u)
-            let subtleEdgeLift = 0.86 + 0.14 * sin(u * .pi)
-            bar.backgroundColor = bandColor.withAlphaComponent(subtleEdgeLift * stateAlpha).cgColor
+            let subtleEdgeLift = 0.88 + 0.12 * sin(u * .pi)
+            bar.backgroundColor = baseBarColors[i].withAlphaComponent(subtleEdgeLift * stateAlpha).cgColor
         }
+        CATransaction.commit()
     }
 
     private func ensureAnimationTimerRunning() {
@@ -358,12 +408,15 @@ final class BeatWaveView: NSView {
         var maxDelta: CGFloat = 0
         let span = maxBarHeight - minBarHeight
 
+        var subBassSum: CGFloat = 0
+        var subBassN: Int = 0
         var bassSum: CGFloat = 0
         var bassN: Int = 0
         var midSum: CGFloat = 0
         var midN: Int = 0
         var trebleSum: CGFloat = 0
         var trebleN: Int = 0
+        var energies = [CGFloat](repeating: 0, count: count)
 
         for i in 0..<count {
             let u = Double(i) / Double(max(1, count - 1))
@@ -393,7 +446,13 @@ final class BeatWaveView: NSView {
                 energy = 0
             }
 
-            if u < 0.28 {
+            energies[i] = energy
+
+            if u < 0.14 {
+                subBassSum += energy
+                subBassN += 1
+            }
+            if u < 0.30 {
                 bassSum += energy
                 bassN += 1
             } else if u < 0.68 {
@@ -405,41 +464,85 @@ final class BeatWaveView: NSView {
             }
 
             let targetHeight = minBarHeight + span * energy
-            let smoothing: CGFloat = targetHeight > currentHeights[i] ? 0.58 : 0.26
+            let smoothing: CGFloat = targetHeight > currentHeights[i] ? 0.62 : 0.26
             let next = currentHeights[i] + (targetHeight - currentHeights[i]) * smoothing
             maxDelta = max(maxDelta, abs(next - currentHeights[i]))
             currentHeights[i] = next
         }
 
+        let subBassEnergy = subBassN > 0 ? (subBassSum / CGFloat(subBassN)) : 0
         let bassEnergy = bassN > 0 ? (bassSum / CGFloat(bassN)) : 0
         let midEnergy = midN > 0 ? (midSum / CGFloat(midN)) : 0
         let trebleEnergy = trebleN > 0 ? (trebleSum / CGFloat(trebleN)) : 0
 
         if isPlaying {
-            avgBassEnergy = avgBassEnergy * 0.90 + bassEnergy * 0.10
+            avgSubBass = avgSubBass * 0.88 + subBassEnergy * 0.12
+            avgBass = avgBass * 0.89 + bassEnergy * 0.11
+            avgMid = avgMid * 0.90 + midEnergy * 0.10
+            avgTreble = avgTreble * 0.90 + trebleEnergy * 0.10
+
+            let subTransient = max(0, (subBassEnergy - avgSubBass) * 3.8)
+            let bassInstant = min(1.0, max(subTransient, subBassEnergy > 0.55 ? (subBassEnergy - 0.30) * 1.45 : subBassEnergy * 0.65))
+            bassHitEnvelope = max(bassHitEnvelope * 0.83, bassInstant)
+
+            let kickTransient = max(0, (bassEnergy - avgBass) * 3.5)
+            let kickInstant = min(1.0, max(kickTransient, bassEnergy * 0.78))
+            kickHitEnvelope = max(kickHitEnvelope * 0.85, kickInstant)
+
+            let midTransient = max(0, (midEnergy - avgMid) * 3.4)
+            let midInstant = min(1.0, max(midTransient, midEnergy * 0.74))
+            midHitEnvelope = max(midHitEnvelope * 0.86, midInstant)
+
+            let trebleTransient = max(0, (trebleEnergy - avgTreble) * 3.8)
+            let trebleInstant = min(1.0, max(trebleTransient, trebleEnergy * 0.72))
+            trebleHitEnvelope = max(trebleHitEnvelope * 0.82, trebleInstant)
+
+            // Sweep beam glides faster when bass/kick hits for lively club motion.
+            let sweepSpeed = 1.65 + Double(bassHitEnvelope * 1.4)
+            sweepPosition = CGFloat(0.5 + 0.5 * sin(phase * sweepSpeed))
         } else {
-            avgBassEnergy = 0.25
+            bassHitEnvelope *= 0.80
+            kickHitEnvelope *= 0.80
+            midHitEnvelope *= 0.80
+            trebleHitEnvelope *= 0.80
         }
-        let kickPulse = isPlaying ? min(1.0, max(0.0, (bassEnergy - avgBassEnergy) * 3.0)) : 0
 
         if isDJMode {
+            let totalWidth = max(1, CGFloat(count) * barWidth + CGFloat(max(0, count - 1)) * barSpacing)
+            let height: CGFloat = bounds.height > 0 ? bounds.height : 30.0
+            let sweepW = totalWidth * 0.34
+            let sweepX = (totalWidth - sweepW) * sweepPosition
+
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             if isPlaying {
-                bassGlowLayer.opacity = Float(min(0.95, 0.20 + bassEnergy * 0.55 + kickPulse * 0.35))
-                midGlowLayer.opacity = Float(min(0.85, 0.14 + midEnergy * 0.55))
-                trebleGlowLayer.opacity = Float(min(0.85, 0.14 + trebleEnergy * 0.58))
-                djBaselineLayer.opacity = Float(min(1.0, 0.35 + max(bassEnergy, kickPulse) * 0.65))
+                subBassSpotLayer.opacity = Float(min(1.0, 0.22 + bassHitEnvelope * 0.78))
+                kickBeamLayer.opacity = Float(min(1.0, 0.16 + kickHitEnvelope * 0.82))
+                midSpotLayer.opacity = Float(min(0.95, 0.14 + midHitEnvelope * 0.78))
+                trebleSpotLayer.opacity = Float(min(0.98, 0.14 + trebleHitEnvelope * 0.84))
+
+                let sweepFlash = max(bassHitEnvelope * 0.85, max(kickHitEnvelope * 0.75, trebleHitEnvelope * 0.70))
+                sweepBeamLayer.frame = CGRect(x: sweepX, y: 0, width: sweepW, height: height)
+                sweepBeamLayer.opacity = Float(min(1.0, 0.18 + sweepFlash * 0.82))
+
+                // Brighten active peaks toward luminous white-tinted cover color on bass/beat hits.
+                for (i, bar) in barLayers.enumerated() where i < baseBarColors.count && i < energies.count {
+                    let e = energies[i]
+                    let flashAmount = min(0.52, max(0, (e - 0.52) * 0.72) + bassHitEnvelope * 0.18)
+                    let dynamicColor = flashAmount > 0.02
+                        ? Self.brightened(baseBarColors[i], towardWhite: flashAmount)
+                        : baseBarColors[i]
+                    bar.backgroundColor = dynamicColor.withAlphaComponent(1.0).cgColor
+                }
             } else {
-                bassGlowLayer.opacity = 0
-                midGlowLayer.opacity = 0
-                trebleGlowLayer.opacity = 0
-                djBaselineLayer.opacity = 0
+                for light in allLightingLayers {
+                    light.opacity = 0
+                }
             }
             CATransaction.commit()
         }
 
-        onBeatEnergyUpdate?(bassEnergy, midEnergy, trebleEnergy, kickPulse)
+        onBeatEnergyUpdate?(bassHitEnvelope, kickHitEnvelope, midHitEnvelope, trebleHitEnvelope)
         updateBarFrames()
 
         if !isPlaying && maxDelta < 0.05 {

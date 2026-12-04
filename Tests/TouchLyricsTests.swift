@@ -299,19 +299,37 @@ func testDJModeDetectionAndSpectrumGradation() {
     expect(djTrack.shouldActivateDJMode(lyrics: .unavailable), "DJ title with no lyrics should enter DJ Mode")
     expect(djTrack.shouldActivateDJMode(lyrics: .instrumental), "DJ title marked instrumental should enter DJ Mode")
     expect(
-        !djTrack.shouldActivateDJMode(lyrics: .synced([LyricLine(time: 1.0, text: "Hello")])),
-        "DJ title WITH synced lyrics should stay in normal lyrics mode"
+        djTrack.shouldActivateDJMode(lyrics: .synced([LyricLine(time: 1.0, text: "Hello")])),
+        "DJ title should automatically enter DJ Mode"
     )
 
     let remixTrack = makeTrack(title: "Midnight City (Club Remix)")
-    expect(remixTrack.shouldActivateDJMode(lyrics: .unavailable), "Remix title with no lyrics should enter DJ Mode")
+    expect(remixTrack.shouldActivateDJMode(lyrics: .unavailable), "Remix title should enter DJ Mode")
+
+    let rmxTrack = makeTrack(title: "Starlight (Festival RMX)")
+    expect(rmxTrack.isDJOrRemixTitle, "RMX title should match DJ/Remix trigger")
     expect(
-        !remixTrack.shouldActivateDJMode(lyrics: .plain(["Some lyric line"])),
-        "Remix title WITH plain lyrics should stay in normal lyrics mode"
+        rmxTrack.shouldActivateDJMode(lyrics: .synced([LyricLine(time: 1.0, text: "Line")])),
+        "RMX title should automatically enter DJ Mode"
     )
 
-    let nonDJTrack = makeTrack(title: "Adjust Your Crown")
-    expect(!nonDJTrack.shouldActivateDJMode(lyrics: .unavailable), "Substrings like 'Adjust' must not trigger DJ Mode")
+    let dropTrack = makeTrack(title: "Heavy Bass Drop")
+    expect(dropTrack.isDJOrRemixTitle, "Drop title should match DJ/Remix trigger")
+    expect(
+        dropTrack.shouldActivateDJMode(lyrics: .plain(["Some lyric line"])),
+        "Drop title should automatically enter DJ Mode"
+    )
+
+    let regularTrack = makeTrack(title: "Adjust Your Crown")
+    expect(!regularTrack.isDJOrRemixTitle, "Substrings like 'Adjust' must not match DJ/Remix title regex")
+    expect(
+        regularTrack.shouldActivateDJMode(lyrics: .unavailable),
+        "Any track with no lyrics should automatically enter DJ Mode without title verification"
+    )
+    expect(
+        !regularTrack.shouldActivateDJMode(lyrics: .synced([LyricLine(time: 1.0, text: "Hello")])),
+        "Regular track WITH lyrics should stay in normal lyrics mode"
+    )
 
     let coverAccent = NSColor(calibratedHue: 0.55, saturation: 0.80, brightness: 0.92, alpha: 1.0)
     let palette = BeatWaveView.spectrumPalette(from: coverAccent)

@@ -256,7 +256,7 @@ final class LyricsSyncController {
         if trackChanged {
             currentLyrics = .unavailable
             isLyricsResolved = false
-            updateDJMode(false)
+            updateDJMode(track.isDJOrRemixTitle)
             currentSyncOffset = offsetStore.offset(for: track.cacheKey)
             notifyStatusChange()
             render(text: track.fallbackDisplayText, isPlaying: track.isPlaying, animated: true)

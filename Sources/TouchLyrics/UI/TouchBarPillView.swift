@@ -14,8 +14,10 @@ final class TouchBarPillView: NSView {
     private let textField: NSTextField
     private let beatWaveView: BeatWaveView
 
-    // DJ Mode beat/bass reactive ambient lighting behind the strip and cover
-    private let djAmbientGlowLayer = CAGradientLayer()
+    // DJ Mode multi-light beat & bass reactive lighting across cover, strip, and treble edge
+    private let djBassFloodLayer = CAGradientLayer()
+    private let djCenterBeatLightLayer = CAGradientLayer()
+    private let djRightSparkLightLayer = CAGradientLayer()
     private let coverGlowLayer = CALayer()
 
     private let coverSize: CGFloat
@@ -113,8 +115,12 @@ final class TouchBarPillView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         coverImageLayer.frame = coverContainer.bounds
-        djAmbientGlowLayer.frame = bounds
-        coverGlowLayer.frame = coverContainer.frame.insetBy(dx: -2, dy: 0)
+        let w = bounds.width
+        let h = bounds.height
+        djBassFloodLayer.frame = CGRect(x: 0, y: 0, width: w * 0.50, height: h)
+        djCenterBeatLightLayer.frame = CGRect(x: w * 0.22, y: 0, width: w * 0.56, height: h)
+        djRightSparkLightLayer.frame = CGRect(x: w * 0.54, y: 0, width: w * 0.46, height: h)
+        coverGlowLayer.frame = coverContainer.frame.insetBy(dx: -3, dy: 0)
         CATransaction.commit()
     }
 
@@ -129,10 +135,12 @@ final class TouchBarPillView: NSView {
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        djAmbientGlowLayer.isHidden = !enabled
+        for light in [djBassFloodLayer, djCenterBeatLightLayer, djRightSparkLightLayer] {
+            light.isHidden = !enabled
+            if !enabled { light.opacity = 0 }
+        }
         coverGlowLayer.isHidden = !enabled
         if !enabled {
-            djAmbientGlowLayer.opacity = 0
             coverGlowLayer.opacity = 0
         }
         CATransaction.commit()
@@ -222,22 +230,26 @@ final class TouchBarPillView: NSView {
             "backgroundColor": NSNull(),
         ]
 
-        djAmbientGlowLayer.startPoint = CGPoint(x: 0.5, y: 0.0)
-        djAmbientGlowLayer.endPoint = CGPoint(x: 0.5, y: 1.0)
-        djAmbientGlowLayer.cornerRadius = 5.0
-        djAmbientGlowLayer.opacity = 0
-        djAmbientGlowLayer.isHidden = true
-        djAmbientGlowLayer.actions = zeroActions
-        rootLayer.insertSublayer(djAmbientGlowLayer, at: 0)
+        let stripLights = [djBassFloodLayer, djCenterBeatLightLayer, djRightSparkLightLayer]
+        for (idx, light) in stripLights.enumerated() {
+            light.type = .radial
+            light.startPoint = CGPoint(x: 0.5, y: 0.15)
+            light.endPoint = CGPoint(x: 1.0, y: 1.0)
+            light.cornerRadius = 5.0
+            light.opacity = 0
+            light.isHidden = true
+            light.actions = zeroActions
+            rootLayer.insertSublayer(light, at: UInt32(idx))
+        }
 
         coverGlowLayer.cornerRadius = 6.0
         coverGlowLayer.opacity = 0
         coverGlowLayer.isHidden = true
         coverGlowLayer.shadowOffset = .zero
-        coverGlowLayer.shadowRadius = 8.0
+        coverGlowLayer.shadowRadius = 12.0
         coverGlowLayer.shadowOpacity = 1.0
         coverGlowLayer.actions = zeroActions
-        rootLayer.insertSublayer(coverGlowLayer, above: djAmbientGlowLayer)
+        rootLayer.insertSublayer(coverGlowLayer, above: djRightSparkLightLayer)
 
         applyAmbientLightingColors(from: currentAccentColor)
     }
@@ -246,29 +258,49 @@ final class TouchBarPillView: NSView {
         let palette = BeatWaveView.spectrumPalette(from: accent)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        djAmbientGlowLayer.colors = [
+
+        djBassFloodLayer.colors = [
+            palette.bass.withAlphaComponent(0.78).cgColor,
             palette.bass.withAlphaComponent(0.32).cgColor,
-            palette.mid.withAlphaComponent(0.14).cgColor,
             NSColor.clear.cgColor,
         ]
-        djAmbientGlowLayer.locations = [0.0, 0.55, 1.0]
-        coverGlowLayer.backgroundColor = palette.bass.withAlphaComponent(0.38).cgColor
-        coverGlowLayer.shadowColor = palette.mid.withAlphaComponent(0.90).cgColor
+        djBassFloodLayer.locations = [0.0, 0.52, 1.0]
+
+        djCenterBeatLightLayer.colors = [
+            palette.mid.withAlphaComponent(0.66).cgColor,
+            palette.mid.withAlphaComponent(0.24).cgColor,
+            NSColor.clear.cgColor,
+        ]
+        djCenterBeatLightLayer.locations = [0.0, 0.52, 1.0]
+
+        djRightSparkLightLayer.colors = [
+            palette.treble.withAlphaComponent(0.74).cgColor,
+            palette.treble.withAlphaComponent(0.28).cgColor,
+            NSColor.clear.cgColor,
+        ]
+        djRightSparkLightLayer.locations = [0.0, 0.52, 1.0]
+
+        coverGlowLayer.backgroundColor = palette.bass.withAlphaComponent(0.62).cgColor
+        coverGlowLayer.shadowColor = palette.mid.withAlphaComponent(1.0).cgColor
         CATransaction.commit()
     }
 
     private func wireBeatLightingCallback() {
-        beatWaveView.onBeatEnergyUpdate = { [weak self] bass, _, _, kick in
+        beatWaveView.onBeatEnergyUpdate = { [weak self] bassHit, kickHit, midHit, trebleHit in
             guard let self, self.isDJMode else { return }
-            let energy = min(1.0, max(0.0, (bass * 0.65) + (kick * 0.55)))
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            self.djAmbientGlowLayer.opacity = self.isCurrentlyPlaying
-                ? Float(min(0.90, 0.14 + energy * 0.72))
-                : 0
-            self.coverGlowLayer.opacity = self.isCurrentlyPlaying
-                ? Float(min(0.95, 0.22 + energy * 0.73))
-                : 0
+            if self.isCurrentlyPlaying {
+                self.djBassFloodLayer.opacity = Float(min(1.0, 0.18 + bassHit * 0.82))
+                self.djCenterBeatLightLayer.opacity = Float(min(0.95, 0.12 + max(kickHit, midHit * 0.85) * 0.83))
+                self.djRightSparkLightLayer.opacity = Float(min(0.98, 0.14 + max(trebleHit, bassHit * 0.55) * 0.84))
+                self.coverGlowLayer.opacity = Float(min(1.0, 0.25 + max(bassHit, kickHit * 0.85) * 0.75))
+            } else {
+                self.djBassFloodLayer.opacity = 0
+                self.djCenterBeatLightLayer.opacity = 0
+                self.djRightSparkLightLayer.opacity = 0
+                self.coverGlowLayer.opacity = 0
+            }
             CATransaction.commit()
         }
     }
