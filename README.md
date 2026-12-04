@@ -32,7 +32,8 @@ A native macOS Swift (AppKit) menu bar utility that displays real-time, time-syn
 
 ## Requirements
 
-- Apple Silicon Mac (`arm64`) with Touch Bar running **macOS 15.0+**
+- **Universal Binary** — works natively on **Apple Silicon (M-series)** and **Intel (`x86_64`)** MacBook Pros with Touch Bar
+- **macOS 13.0+** (real-time CoreAudio FFT beat wave uses macOS 14.2+, with rhythmic fallback on macOS 13.0–14.1)
 - **YouTube Music** (`music.youtube.com`) in Safari, **Spotify** desktop app, or **Apple Music**
 
 ## One-Time Setup
@@ -51,10 +52,10 @@ chmod +x build.sh
 # Run unit tests (71 assertions)
 ./build.sh --test
 
-# Build build/TouchLyrics.app (arm64, macOS 15+)
+# Build Universal (arm64 + x86_64) build/TouchLyrics.app (macOS 13+)
 ./build.sh
 
-# Build + package drag-and-drop .dmg installer
+# Build + package Universal drag-and-drop .dmg installer
 ./build.sh --dmg
 
 # Build and launch immediately

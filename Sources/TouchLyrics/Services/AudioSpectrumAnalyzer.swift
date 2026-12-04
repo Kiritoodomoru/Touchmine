@@ -87,6 +87,7 @@ final class AudioSpectrumAnalyzer: @unchecked Sendable {
 
     private func startTapOnAudioQueue() {
         guard !isStarted else { return }
+        guard #available(macOS 14.2, *) else { return }
 
         let tapDescription = CATapDescription(monoGlobalTapButExcludeProcesses: [])
         tapDescription.name = "TouchLyrics Spectrum Tap"
@@ -187,7 +188,9 @@ final class AudioSpectrumAnalyzer: @unchecked Sendable {
         }
 
         if tapID != kAudioObjectUnknown {
-            AudioHardwareDestroyProcessTap(tapID)
+            if #available(macOS 14.2, *) {
+                AudioHardwareDestroyProcessTap(tapID)
+            }
             tapID = kAudioObjectUnknown
         }
     }
