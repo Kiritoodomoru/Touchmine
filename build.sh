@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-APP_NAME="TouchLyrics"
+APP_NAME="Touchmine"
 BUILD_DIR="${ROOT_DIR}/build"
 APP_BUNDLE="${BUILD_DIR}/${APP_NAME}.app"
 CONTENTS_DIR="${APP_BUNDLE}/Contents"
@@ -10,6 +10,7 @@ MACOS_DIR="${CONTENTS_DIR}/MacOS"
 RESOURCES_DIR="${CONTENTS_DIR}/Resources"
 BRIDGING_HEADER="${ROOT_DIR}/Sources/TouchLyrics/Bridging/TouchLyrics-Bridging-Header.h"
 INFO_PLIST="${ROOT_DIR}/Resources/Info.plist"
+APP_ICON="${ROOT_DIR}/Resources/AppIcon.icns"
 
 MIN_MACOS="13.0"
 HOST_ARCH="$(uname -m)"
@@ -19,6 +20,7 @@ OPT_FLAGS=(-O -whole-module-optimization)
 RUN_AFTER_BUILD=false
 RUN_TESTS=false
 CREATE_DMG=false
+INSTALL_APP=false
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -38,6 +40,10 @@ while [ "$#" -gt 0 ]; do
             CREATE_DMG=true
             shift
             ;;
+        --install)
+            INSTALL_APP=true
+            shift
+            ;;
         --arch)
             ARCH_MODE="${2:-universal}"
             shift 2
@@ -49,7 +55,8 @@ Usage: ./build.sh [options]
 Options:
   --arch <mode>   Target architecture: universal (default), arm64, or x86_64
   --debug         Build with debug symbols and no optimization
-  --run           Launch build/TouchLyrics.app after compiling
+  --install       Install Touchmine.app into /Applications
+  --run           Launch Touchmine.app after compiling (or installing)
   --test          Compile and run unit tests (host arch: ${HOST_ARCH})
   --dmg           Package a drag-and-drop Touchmine .dmg installer
   -h,--help       Show this help message
@@ -84,6 +91,7 @@ if [ "$RUN_TESTS" = true ]; then
         "${ROOT_DIR}/Sources/TouchLyrics/Services/LRCLIBService.swift" \
         "${ROOT_DIR}/Sources/TouchLyrics/Services/AudioSpectrumAnalyzer.swift" \
         "${ROOT_DIR}/Sources/TouchLyrics/Services/NowPlayingMonitor.swift" \
+        "${ROOT_DIR}/Sources/TouchLyrics/Services/UpdateService.swift" \
         "${ROOT_DIR}/Sources/TouchLyrics/UI/BeatWaveView.swift" \
         "${ROOT_DIR}/Tests/TouchLyricsTests.swift" \
         -o "${TEST_BIN}"
@@ -101,6 +109,7 @@ SWIFT_SOURCES=(
     "${ROOT_DIR}/Sources/TouchLyrics/Services/AudioSpectrumAnalyzer.swift"
     "${ROOT_DIR}/Sources/TouchLyrics/Services/NowPlayingMonitor.swift"
     "${ROOT_DIR}/Sources/TouchLyrics/Services/LyricsSyncController.swift"
+    "${ROOT_DIR}/Sources/TouchLyrics/Services/UpdateService.swift"
     "${ROOT_DIR}/Sources/TouchLyrics/UI/BeatWaveView.swift"
     "${ROOT_DIR}/Sources/TouchLyrics/UI/SyncOffsetHUD.swift"
     "${ROOT_DIR}/Sources/TouchLyrics/UI/TouchBarPillView.swift"
@@ -153,6 +162,9 @@ case "${ARCH_MODE}" in
 esac
 
 cp "${INFO_PLIST}" "${CONTENTS_DIR}/Info.plist"
+if [ -f "${APP_ICON}" ]; then
+    cp "${APP_ICON}" "${RESOURCES_DIR}/AppIcon.icns"
+fi
 printf "APPL????" > "${CONTENTS_DIR}/PkgInfo"
 
 # Ad-hoc codesign so macOS launches the bundle cleanly without linker/signature warnings.
@@ -162,6 +174,14 @@ fi
 
 echo "==> Built (${ARCH_MODE}): ${APP_BUNDLE}"
 echo "    Launch with: open \"${APP_BUNDLE}\""
+
+if [ "$INSTALL_APP" = true ]; then
+    INSTALL_DEST="/Applications/${APP_NAME}.app"
+    echo "==> Installing to ${INSTALL_DEST}..."
+    rm -rf "${INSTALL_DEST}"
+    cp -R "${APP_BUNDLE}" "${INSTALL_DEST}"
+    echo "==> Installed: ${INSTALL_DEST}"
+fi
 
 if [ "$CREATE_DMG" = true ]; then
     VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${INFO_PLIST}")"
@@ -186,6 +206,11 @@ if [ "$CREATE_DMG" = true ]; then
 fi
 
 if [ "$RUN_AFTER_BUILD" = true ]; then
-    echo "==> Launching ${APP_NAME}.app..."
-    open "${APP_BUNDLE}"
+    if [ "$INSTALL_APP" = true ]; then
+        echo "==> Launching /Applications/${APP_NAME}.app..."
+        open "/Applications/${APP_NAME}.app"
+    else
+        echo "==> Launching ${APP_NAME}.app..."
+        open "${APP_BUNDLE}"
+    fi
 fi

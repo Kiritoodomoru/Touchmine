@@ -5,8 +5,8 @@ A native macOS Swift (AppKit) menu bar utility that displays real-time, time-syn
 ## Quick Install (Drag & Drop)
 
 1. Download the latest **`.dmg`** installer from [**GitHub Releases**](https://github.com/Kiritoodomoru/Touchmine/releases/latest).
-2. Open the `.dmg` and drag **`TouchLyrics.app`** into **`Applications`**.
-3. Launch **TouchLyrics** from Applications (first time: right-click → **Open** if macOS asks about an ad-hoc signed app).
+2. Open the `.dmg` and drag **`Touchmine.app`** into **`Applications`**.
+3. Click **Touchmine** in Applications or Spotlight to launch (first time: right-click → **Open** if macOS asks about an ad-hoc signed app).
 
 ## Features
 
@@ -29,6 +29,7 @@ A native macOS Swift (AppKit) menu bar utility that displays real-time, time-syn
   - Tap the **right half** of the beat wave to advance lyrics by **`+0.1s`**.
   - A non-activating floating HUD briefly appears on your main display showing the `+` / `−` adjustment and total offset, and per-track offsets are saved automatically.
 - **Smooth Local Interpolation & LRCLIB**: Maintains a 100ms `Timer` for smooth line transitions, cleans YouTube-specific tags (`- Topic`, `(Official Audio)`, `[Lyrics]`), and fetches synced lyrics from `https://lrclib.net` with in-memory caching.
+- **Built-in Automatic Updates**: Checks GitHub Releases on launch and every 6 hours (or manually via Menu Bar → **Check for Updates…**). When a new release is available, it notifies you and automatically downloads, replaces, and relaunches Touchmine on approval.
 
 ## Requirements
 
@@ -49,11 +50,14 @@ A native macOS Swift (AppKit) menu bar utility that displays real-time, time-syn
 ```bash
 chmod +x build.sh
 
-# Run unit tests (71 assertions)
+# Run unit tests (77 assertions)
 ./build.sh --test
 
-# Build Universal (arm64 + x86_64) build/TouchLyrics.app (macOS 13+)
+# Build Universal (arm64 + x86_64) build/Touchmine.app (macOS 13+)
 ./build.sh
+
+# Build + install directly into /Applications/Touchmine.app
+./build.sh --install --run
 
 # Build + package Universal drag-and-drop .dmg installer
 ./build.sh --dmg

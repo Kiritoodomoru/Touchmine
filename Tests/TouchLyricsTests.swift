@@ -348,6 +348,35 @@ func testDJModeDetectionAndSpectrumGradation() {
     expect(abs(stageBassHue - stageTrebleHue) > 0.18, "Bass and Treble juggling lights should have distinct hues")
 }
 
+func testUpdateServiceVersionAndAssetSelection() {
+    expect(UpdateService.isNewerVersion("v1.6.0", than: "1.5.0"), "v1.6.0 should be newer than 1.5.0")
+    expect(UpdateService.isNewerVersion("1.10.0", than: "1.9.0"), "1.10.0 should be newer than 1.9.0")
+    expect(!UpdateService.isNewerVersion("1.5.0", than: "1.5"), "1.5.0 should equal 1.5")
+    expect(!UpdateService.isNewerVersion("1.4.9", than: "1.5.0"), "1.4.9 should not be newer than 1.5.0")
+
+    let assets = [
+        AppUpdateRelease.Asset(
+            name: "Touchmine-v1.6.0-arm64.dmg",
+            browserDownloadURL: URL(string: "https://example.com/arm64.dmg")!
+        ),
+        AppUpdateRelease.Asset(
+            name: "Touchmine-v1.6.0-universal.dmg",
+            browserDownloadURL: URL(string: "https://example.com/universal.dmg")!
+        ),
+        AppUpdateRelease.Asset(
+            name: "Touchmine-v1.6.0-universal.zip",
+            browserDownloadURL: URL(string: "https://example.com/universal.zip")!
+        ),
+    ]
+
+    let selected = UpdateService.selectBestAsset(from: assets, hostArch: "x86_64")
+    expectEqual(selected?.name, "Touchmine-v1.6.0-universal.zip", "Updater should prefer universal .zip for fast atomic swap")
+
+    let dmgOnly = assets.filter { !$0.name.hasSuffix(".zip") }
+    let selectedDMG = UpdateService.selectBestAsset(from: dmgOnly, hostArch: "x86_64")
+    expectEqual(selectedDMG?.name, "Touchmine-v1.6.0-universal.dmg", "Updater should fall back to universal .dmg when no .zip exists")
+}
+
 @main
 struct TouchLyricsTestRunner {
     static func main() {
@@ -360,6 +389,7 @@ struct TouchLyricsTestRunner {
         testSpectrumBassMidTrebleOrdering()
         testSpotifyAppleScriptParserAndDefaultMode()
         testDJModeDetectionAndSpectrumGradation()
+        testUpdateServiceVersionAndAssetSelection()
 
         print("TouchLyricsTests: \(passedCount) passed, \(failedCount) failed")
         if failedCount > 0 {

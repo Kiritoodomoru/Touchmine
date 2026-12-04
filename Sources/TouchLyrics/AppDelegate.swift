@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var nowPlayingMenuItem: NSMenuItem?
     private var syncOffsetStatusMenuItem: NSMenuItem?
     private var toggleLyricsMenuItem: NSMenuItem?
+    private var updateMenuItem: NSMenuItem?
     private var sourceModeMenuItems: [PlaybackSourceMode: NSMenuItem] = [:]
 
     private let spectrumAnalyzer = AudioSpectrumAnalyzer()
@@ -14,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let nowPlayingMonitor = NowPlayingMonitor()
     private let lrclibService = LRCLIBService()
     private let artworkService = ArtworkService()
+    private let updateService = UpdateService()
     private lazy var syncController = LyricsSyncController(
         monitor: nowPlayingMonitor,
         lrclib: lrclibService,
@@ -22,6 +24,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     )
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Prevent duplicate instances when clicked repeatedly from Applications/Spotlight.
+        if let bundleID = Bundle.main.bundleIdentifier {
+            let existing = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                .filter { $0 != NSRunningApplication.current }
+            if !existing.isEmpty {
+                NSApp.terminate(nil)
+                return
+            }
+        }
+
         NSApp.setActivationPolicy(.accessory)
 
         setupStatusBarMenu()
@@ -36,15 +48,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         }
 
+        updateService.onUpdateStateChange = { [weak self] availableUpdate, statusText in
+            self?.updateUpdateMenuItem(availableUpdate: availableUpdate, statusText: statusText)
+        }
+
         spectrumAnalyzer.start()
         touchBarManager.setVisible(true)
         updateToggleMenuState()
         updateSourceModeMenuState()
 
         syncController.start()
+        updateService.startAutomaticChecks()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !touchBarManager.isVisible {
+            touchBarManager.setVisible(true)
+            updateToggleMenuState()
+        }
+        return true
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        updateService.stopAutomaticChecks()
         syncController.stop()
         spectrumAnalyzer.stop()
     }
@@ -54,13 +80,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupStatusBarMenu() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
-            if let symbol = NSImage(systemSymbolName: "music.note", accessibilityDescription: "TouchLyrics") {
+            if let symbol = NSImage(systemSymbolName: "music.note", accessibilityDescription: "Touchmine") {
                 symbol.isTemplate = true
                 button.image = symbol
             } else {
                 button.title = "♪"
             }
-            button.toolTip = "TouchLyrics — Live Touch Bar Lyrics"
+            button.toolTip = "Touchmine — Live Touch Bar Lyrics"
         }
 
         let menu = NSMenu()
@@ -162,6 +188,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menu.addItem(.separator())
 
+        let checkUpdatesItem = NSMenuItem(
+            title: "Check for Updates…",
+            action: #selector(handleCheckForUpdates),
+            keyEquivalent: "u"
+        )
+        checkUpdatesItem.target = self
+        menu.addItem(checkUpdatesItem)
+        self.updateMenuItem = checkUpdatesItem
+
+        menu.addItem(.separator())
+
         let quitItem = NSMenuItem(
             title: "Quit",
             action: #selector(handleQuit),
@@ -176,6 +213,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateToggleMenuState() {
         toggleLyricsMenuItem?.state = touchBarManager.isVisible ? .on : .off
+    }
+
+    private func updateUpdateMenuItem(availableUpdate: AppUpdateRelease?, statusText: String?) {
+        guard let item = updateMenuItem else { return }
+        if let statusText {
+            item.title = statusText
+            item.isEnabled = false
+        } else if let availableUpdate {
+            item.title = "Install Update (v\(availableUpdate.version))…"
+            item.isEnabled = true
+        } else {
+            item.title = "Check for Updates…"
+            item.isEnabled = true
+        }
     }
 
     private func updateSourceModeMenuState() {
@@ -266,6 +317,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func handleResetSyncOffset() {
         syncController.resetSyncOffset()
+    }
+
+    @objc private func handleCheckForUpdates() {
+        if let update = updateService.availableUpdate {
+            updateService.promptUserForUpdate(update)
+        } else {
+            Task { [weak self] in
+                await self?.updateService.checkForUpdates(userInitiated: true)
+            }
+        }
     }
 
     @objc private func handleQuit() {
